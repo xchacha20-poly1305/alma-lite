@@ -179,11 +179,14 @@ jobs:
       - name: Extract release notes
         if: steps.check.outputs.skip != 'true'
         id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES=$(yq .releaseNotes latest-linux.yml)
-          echo "notes<<EOF" >> $GITHUB_OUTPUT
+          chmod +x scripts/extract-release-notes.sh
+          NOTES=$(./scripts/extract-release-notes.sh "${{ steps.version.outputs.version }}" latest-linux.yml)
+          echo "notes<<__ALMA_NOTES_EOF__" >> $GITHUB_OUTPUT
           echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "EOF" >> $GITHUB_OUTPUT
+          echo "__ALMA_NOTES_EOF__" >> $GITHUB_OUTPUT
 
       - name: Generate latest-linux manifests
         if: steps.check.outputs.skip != 'true'
