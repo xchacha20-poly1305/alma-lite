@@ -1,8 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-# Teach alma-server/lib/server.mjs to fall back to system PATH / /usr/bin for
-# unbundled `bun` and `rtk` binaries.
+# Teach alma-server/lib/server.mjs to resolve host `bun` and `rtk` from system
+# PATH / standard install directories (and skip the bundled resources/bun/bun
+# shim in findBun so bun availability checks accurately reflect host bun).
 # (`uv` and `lark-cli` already search process.env.PATH upstream.)
 
 BASE_PATH="${1:?app base path required}"
@@ -25,10 +26,11 @@ collect_marker_counts() {
         BEGIN {
             $rtk_before = $ENV{RTK_BEFORE};
             $rtk_after = $ENV{RTK_AFTER};
-            $id = qr/[A-Za-z_\$][A-Za-z0-9_\$]*/;
-            $bun_prefix = qr/let ($id)=process\.platform==="win32"\?"bun\.exe":"bun",($id)=process\.env\.ALMA_TEST_BUN_PATH;if\(\2\)return ($id)\.existsSync\(\2\)\?\2:null;if\(process\.resourcesPath\)\{let ($id)=($id)\.join\(process\.resourcesPath,"bun",\1\);if\(\3\.existsSync\(\4\)\)return \4\}let ($id)=`\$\{process\.platform\}-\$\{process\.arch\}`,($id)=\[\5\.join\(($id)\.getAppPath\(\),"vendor","bun",\6,\1\),\5\.join\(\8\.getAppPath\(\),"\.\.","vendor","bun",\6,\1\)\];for\(let ($id) of \7\)if\(\3\.existsSync\(\9\)\)return \9;/;
-            $bun_before = qr/${bun_prefix}return null\}/;
-            $bun_after = qr/${bun_prefix}for\(let \9 of \(process\.env\.PATH\|\|""\)\.split\(":"\)\.concat\(\["\/usr\/local\/bin","\/usr\/bin"\]\)\)\{if\(\9&&\3\.existsSync\(\9\+"\/"\+\1\)\)return \9\+"\/"\+\1\}return null\}/;
+            $id = "[A-Za-z_\\\$][A-Za-z0-9_\\\$]*";
+            $bun_head = "let ($id)=process\\.platform===\"win32\"\\?\"bun\\.exe\":\"bun\",($id)=process\\.env\\.ALMA_TEST_BUN_PATH;if\\(\\g{2}\\)return ($id)\\.existsSync\\(\\g{2}\\)\\?\\g{2}:null;";
+            $bun_tail = "let ($id)=($id)\\.join\\(process\\.resourcesPath,\"bun\",\\g{1}\\);if\\(\\g{3}\\.existsSync\\(\\g{4}\\)\\)return \\g{4}\\}let ($id)=`\\\$\\{process\\.platform\\}-\\\$\\{process\\.arch\\}`,($id)=\\[\\g{5}\\.join\\(($id)\\.getAppPath\\(\\),\"vendor\",\"bun\",\\g{6},\\g{1}\\),\\g{5}\\.join\\(\\g{8}\\.getAppPath\\(\\),\"\\.\\.\",\"vendor\",\"bun\",\\g{6},\\g{1}\\)\\];for\\(let ($id) of \\g{7}\\)if\\(\\g{3}\\.existsSync\\(\\g{9}\\)\\)return \\g{9};";
+            $bun_before = qr/${bun_head}if\(process\.resourcesPath\)\{${bun_tail}return null\}/;
+            $bun_after = qr/${bun_head}if\(false&&process\.resourcesPath\)\{${bun_tail}for\(let \g{9} of \(process\.env\.PATH\|\|""\)\.split\(":"\)\.concat\(\[process\.env\.HOME\?process\.env\.HOME\+"\/\.bun\/bin":"",process\.env\.HOME\?process\.env\.HOME\+"\/\.local\/bin":"","\/usr\/local\/bin","\/usr\/bin"\]\)\)\{if\(\g{9}&&\g{3}\.existsSync\(\g{9}\+"\/"\+\g{1}\)\)return \g{9}\+"\/"\+\g{1}\}return null\}/;
         }
         $counts[0] += () = /\Q$rtk_before\E/g;
         $counts[1] += () = /\Q$rtk_after\E/g;
@@ -66,11 +68,11 @@ LC_ALL=C perl -0777 -i -pe '
         $rtk_before = $ENV{RTK_BEFORE};
         $rtk_after = $ENV{RTK_AFTER};
         $id = qr/[A-Za-z_\$][A-Za-z0-9_\$]*/;
-        $bun_before = qr/(let ($id)=process\.platform==="win32"\?"bun\.exe":"bun",($id)=process\.env\.ALMA_TEST_BUN_PATH;if\(\3\)return ($id)\.existsSync\(\3\)\?\3:null;if\(process\.resourcesPath\)\{let ($id)=($id)\.join\(process\.resourcesPath,"bun",\2\);if\(\4\.existsSync\(\5\)\)return \5\}let ($id)=`\$\{process\.platform\}-\$\{process\.arch\}`,($id)=\[\6\.join\(($id)\.getAppPath\(\),"vendor","bun",\7,\2\),\6\.join\(\9\.getAppPath\(\),"\.\.","vendor","bun",\7,\2\)\];for\(let ($id) of \8\)if\(\4\.existsSync\(\10\)\)return \10;)return null\}/;
+        $bun_before = qr/(let ($id)=process\.platform==="win32"\?"bun\.exe":"bun",($id)=process\.env\.ALMA_TEST_BUN_PATH;if\(\g{3}\)return ($id)\.existsSync\(\g{3}\)\?\g{3}:null;)if\(process\.resourcesPath\)\{(let ($id)=($id)\.join\(process\.resourcesPath,"bun",\g{2}\);if\(\g{4}\.existsSync\(\g{6}\)\)return \g{6}\}let ($id)=`\$\{process\.platform\}-\$\{process\.arch\}`,($id)=\[\g{7}\.join\(($id)\.getAppPath\(\),"vendor","bun",\g{8},\g{2}\),\g{7}\.join\(\g{10}\.getAppPath\(\),"\.\.","vendor","bun",\g{8},\g{2}\)\];for\(let ($id) of \g{9}\)if\(\g{4}\.existsSync\(\g{11}\)\)return \g{11};)return null\}/;
     }
     my $r1 = s/\Q$rtk_before\E/$rtk_after/g;
     die "Unexpected rtk replacement count: $r1\n" unless $r1 == 1;
-    my $r2 = s/$bun_before/${1}for(let ${10} of (process.env.PATH||"").split(":").concat(["\/usr\/local\/bin","\/usr\/bin"])){if(${10}&&${4}.existsSync(${10}+"\/"+${2}))return ${10}+"\/"+${2}}return null}/g;
+    my $r2 = s/$bun_before/${1}if(false&&process.resourcesPath){${5}for(let ${11} of (process.env.PATH||"").split(":").concat([process.env.HOME?process.env.HOME+"\/.bun\/bin":"",process.env.HOME?process.env.HOME+"\/.local\/bin":"","\/usr\/local\/bin","\/usr\/bin"])){if(${11}&&${4}.existsSync(${11}+"\/"+${2}))return ${11}+"\/"+${2}}return null}/g;
     die "Unexpected bun replacement count: $r2\n" unless $r2 == 1;
 ' "$SERVER_MJS"
 

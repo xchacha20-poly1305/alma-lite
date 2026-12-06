@@ -65,7 +65,7 @@ sudo apt install ./alma-VERSION-linux-amd64.deb
 - **`lark-cli`** — 飞书 / Lark 集成 CLI
 - **`herdr-core`**（Arch Linux `optdepends`）— Herdr 集成所需的终端复用与编码代理会话守护进程
 
-构建阶段会对 `alma-server/lib/server.mjs` 打补丁，使 `bun` 和 `rtk` 在找不到内置二进制时自动回退查找 `PATH` 与 `/usr/bin`（`uv` 和 `lark-cli` 上游已原生支持 `PATH` 回退）。
+构建阶段会对 `alma-server/lib/server.mjs` 打补丁，使 `bun` 和 `rtk` 自动查找系统 `PATH` 与 `/usr/bin`（`uv` 和 `lark-cli` 上游已原生支持 `PATH` 回退）。同时在 `alma-server/resources/bun/bun` 保留一个极简 POSIX Shell 包装脚本，使 Alma CLI 包装器（`~/.local/bin/alma`）自动转发到系统 `bun`，并在未安装 `bun` 时回退使用内置 Node.js 运行 `resources/cli/alma`。
 
 ## 自动更新
 

@@ -29,8 +29,8 @@ Prefer proving changes against the real upstream DEB whenever a failure comes fr
 
 - Keep all maintained upstream app mutations in `scripts/patches/NNN-*.sh` and run them through `scripts/apply-patches.sh`.
 - Current patches:
-  - `001-unbundle-cli-tools.sh`: removes bundled `bun`, `uv`, `lark-cli`, and `rtk` from `alma-server/resources/` (no dangling symlinks).
-  - `002-system-path-fallback.sh`: patches `alma-server/lib/server.mjs` so both `bun` and `rtk` fall back to `process.env.PATH` / `/usr/bin` (`uv` and `lark-cli` already search `PATH` upstream).
+  - `001-unbundle-cli-tools.sh`: removes bundled `uv`, `lark-cli`, and `rtk`, and replaces bundled `bun/bun` with a lightweight POSIX shell shim that delegates to host `bun` (and falls back to the bundled Node runtime for `resources/cli/alma` when host `bun` is absent) so `~/.local/bin/alma` and `alma`'s native CLI installer keep working.
+  - `002-system-path-fallback.sh`: patches `alma-server/lib/server.mjs` so `bun` skips the shim in `resources/bun/bun` and resolves host `bun` from `process.env.PATH` / `~/.bun/bin` / `~/.local/bin` / `/usr/local/bin` / `/usr/bin`, and `rtk` falls back to `process.env.PATH` / `/usr/bin` (`uv` and `lark-cli` already search `PATH` upstream).
 - Upstream Alma ships minified JavaScript in `alma-server/lib/server.mjs`. Do not key patches on one release's minified variable names. Match stable semantics and capture aliases by regex where needed.
 - Patch scripts must detect all of these states explicitly: unpatched, already patched, duplicate marker, and partial patch.
 - Keep patch scripts idempotent. A second run against the same extracted app must skip cleanly.

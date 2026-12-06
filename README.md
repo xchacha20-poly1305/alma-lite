@@ -65,7 +65,7 @@ All four unbundled tools are declared as optional dependencies (`optdepends` on 
 - **`lark-cli`** — Feishu/Lark integration CLI
 - **`herdr-core`** *(Arch Linux `optdepends`)* — Terminal multiplexer and coding-agent session daemon for Herdr integration
 
-`alma-server/lib/server.mjs` is patched at build time so both `bun` and `rtk` fall back to `PATH` and `/usr/bin` (`uv` and `lark-cli` already search `PATH` upstream).
+`alma-server/lib/server.mjs` is patched at build time so both `bun` and `rtk` resolve from `PATH` and `/usr/bin` (`uv` and `lark-cli` already search `PATH` upstream). A tiny POSIX shell shim is kept at `alma-server/resources/bun/bun` so `~/.local/bin/alma` (written by Alma's CLI installer) delegates to host `bun` and falls back to the bundled Node.js runtime for `resources/cli/alma` if `bun` is not installed.
 
 ## Auto-Update
 
