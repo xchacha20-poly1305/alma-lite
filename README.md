@@ -44,8 +44,8 @@ sudo pacman -U alma-desktop-VERSION-1-x86_64.pkg.tar.zst
 ### Fedora / RHEL / openSUSE
 
 ```bash
-wget https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download/alma-VERSION-1.x86_64.rpm
-sudo dnf install ./alma-VERSION-1.x86_64.rpm
+wget https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download/alma-VERSION-linux-x86_64.rpm
+sudo dnf install ./alma-VERSION-linux-x86_64.rpm
 ```
 
 ### Debian / Ubuntu
@@ -72,15 +72,14 @@ All four unbundled tools are declared as optional dependencies (`optdepends` on 
 Packages built by this repository rewrite `/opt/alma/app-update.yml` to point at `xchacha20-poly1305/alma-lite` GitHub Releases (with matching `latest-linux.yml`, `latest-linux-arm64.yml`, and `.blockmap` files):
 
 ```yaml
-provider: github
-owner: xchacha20-poly1305
-repo: alma-lite
+provider: generic
+url: https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download
 channel: latest
 product: alma-native
 ```
 
 - **DEB / RPM**: In-app auto-updates download slimmed packages from this repository instead of overwriting with the upstream bundled build.
-- **Pacman**: Upstream `alma-native` does not include a `pacman` auto-updater; update via GitHub Releases or your package manager.
+- **Pacman**: Upstream `alma-native`'s built-in Go updater (`nupdate`) only recognizes `deb` and `rpm` in `package-type` and does not support `pacman`, so the UI reports auto-update as unsupported on Arch Linux; update via GitHub Releases or your package manager.
 
 To switch back to upstream updates, edit `/opt/alma/app-update.yml`:
 

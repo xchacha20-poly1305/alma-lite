@@ -77,7 +77,7 @@ write_arch_manifest() {
     local latest_file="dist/latest-linux${suffix}.yml"
 
     local deb_file="dist/alma-${VERSION}-linux-${deb_arch}.deb"
-    local rpm_file="dist/alma-${VERSION}-1.${pkg_arch}.rpm"
+    local rpm_file="dist/alma-${VERSION}-linux-${pkg_arch}.rpm"
     local pacman_file="dist/alma-desktop-${VERSION}-1-${pkg_arch}.pkg.tar.zst"
 
     if [[ ! -f "$deb_file" && ! -f "$rpm_file" && ! -f "$pacman_file" ]]; then

@@ -233,7 +233,7 @@ jobs:
             ARCH_LINE="Packages are published for **x86_64** (\`amd64\`) and **aarch64** (\`arm64\`). Pick the file matching your CPU architecture; auto-update selects the right manifest automatically."
             ARM64_PKGS="
           - \`alma-desktop-${VERSION}-1-aarch64.pkg.tar.zst\` - For Arch Linux ARM (aarch64)
-          - \`alma-${VERSION}-1.aarch64.rpm\` - For Fedora / RHEL / openSUSE (aarch64)
+          - \`alma-${VERSION}-linux-aarch64.rpm\` - For Fedora / RHEL / openSUSE (aarch64)
           - \`alma-${VERSION}-linux-arm64.deb\` - For Debian / Ubuntu (arm64)"
             MANIFEST_ARM64="
           - \`latest-linux-arm64.yml\` - Update manifest for arm64 / aarch64 installs"
@@ -256,7 +256,7 @@ jobs:
 
           ### Downloads
           - \`alma-desktop-${VERSION}-1-x86_64.pkg.tar.zst\` - For Arch Linux, Manjaro (x86_64)
-          - \`alma-${VERSION}-1.x86_64.rpm\` - For Fedora / RHEL / openSUSE (x86_64)
+          - \`alma-${VERSION}-linux-x86_64.rpm\` - For Fedora / RHEL / openSUSE (x86_64)
           - \`alma-${VERSION}-linux-amd64.deb\` - For Debian / Ubuntu (amd64)${ARM64_PKGS}
 
           ### Optional System Tools

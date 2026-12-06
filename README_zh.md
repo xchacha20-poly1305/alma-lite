@@ -44,8 +44,8 @@ sudo pacman -U alma-desktop-VERSION-1-x86_64.pkg.tar.zst
 ### Fedora / RHEL / openSUSE
 
 ```bash
-wget https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download/alma-VERSION-1.x86_64.rpm
-sudo dnf install ./alma-VERSION-1.x86_64.rpm
+wget https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download/alma-VERSION-linux-x86_64.rpm
+sudo dnf install ./alma-VERSION-linux-x86_64.rpm
 ```
 
 ### Debian / Ubuntu
@@ -72,15 +72,14 @@ sudo apt install ./alma-VERSION-linux-amd64.deb
 本仓库构建的包会将 `/opt/alma/app-update.yml` 指向 `xchacha20-poly1305/alma-lite` 的 GitHub Releases，并附带 `latest-linux.yml`、`latest-linux-arm64.yml` 及 `.blockmap` 文件：
 
 ```yaml
-provider: github
-owner: xchacha20-poly1305
-repo: alma-lite
+provider: generic
+url: https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download
 channel: latest
 product: alma-native
 ```
 
 - **DEB / RPM**：应用内自动更新会拉取本仓库的去重包，不会被上游完整包覆盖。
-- **Pacman**：上游 `alma-native` 更新器不支持 `pacman`，请通过 GitHub Releases 或包管理器更新。
+- **Pacman**：上游 `alma-native` 内置的 Go 更新器（`nupdate`）仅识别 `deb` 和 `rpm` 的 `package-type`，不支持 `pacman`，因此 Arch Linux 下界面会提示不支持自动更新，请通过 GitHub Releases 或包管理器更新。
 
 如需切回官方更新源，编辑 `/opt/alma/app-update.yml` 为：
 

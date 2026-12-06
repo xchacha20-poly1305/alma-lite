@@ -242,12 +242,11 @@ mkdir -p dist
 # Apply repository patches (remove bundled bun/uv/lark-cli/rtk and patch server.mjs).
 ./scripts/apply-patches.sh "$BASE_PATH"
 
-# Point app-update.yml to this repository's GitHub Releases.
+# Point app-update.yml to this repository's GitHub Releases (alma-native nupdate reads url/channel/product).
 echo "Updating app-update.yml..."
 cat > "$BASE_PATH/app-update.yml" << EOF
-provider: github
-owner: ${REPO_OWNER}
-repo: ${REPO_NAME}
+provider: generic
+url: https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download
 channel: latest
 product: alma-native
 EOF
@@ -275,7 +274,7 @@ LICENSE="Proprietary"
 URL="https://alma.now"
 
 PACMAN_PKG="dist/alma-desktop-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst"
-RPM_PKG="dist/alma-${VERSION}-1.${PKG_ARCH}.rpm"
+RPM_PKG="dist/alma-${VERSION}-linux-${PKG_ARCH}.rpm"
 DEB_PKG="dist/alma-${VERSION}-linux-${DEB_ARCH}.deb"
 
 # =============================================================================
