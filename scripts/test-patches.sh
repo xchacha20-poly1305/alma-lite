@@ -1,284 +1,134 @@
 #!/bin/bash
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PATCH_DIR="$REPO_ROOT/scripts/patches"
-TMP_DIR="$(mktemp -d)"
+# Unit tests for repository-maintained patches under scripts/patches/.
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APPLY_SCRIPT="$SCRIPT_DIR/apply-patches.sh"
+UNBUNDLE_PATCH="$SCRIPT_DIR/patches/001-unbundle-cli-tools.sh"
+FALLBACK_PATCH="$SCRIPT_DIR/patches/002-system-path-fallback.sh"
+
+TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-fail() {
-    echo "Error: $*" >&2
-    exit 1
+make_sample_server_mjs() {
+    local bin_var="${1:-e}"
+    local env_var="${2:-n}"
+    local fs_var="${3:-kGe}"
+    local out_var="${4:-o}"
+    local path_var="${5:-_Ge}"
+    local plat_var="${6:-r}"
+    local arr_var="${7:-i}"
+    local app_var="${8:-Ge}"
+
+    cat << EOF
+function findBun(){if(Oj())return null;let ${bin_var}=process.platform==="win32"?"bun.exe":"bun",${env_var}=process.env.ALMA_TEST_BUN_PATH;if(${env_var})return ${fs_var}.existsSync(${env_var})?${env_var}:null;if(process.resourcesPath){let ${out_var}=${path_var}.join(process.resourcesPath,"bun",${bin_var});if(${fs_var}.existsSync(${out_var}))return ${out_var}}let ${plat_var}=\`\${process.platform}-\${process.arch}\`,${arr_var}=[${path_var}.join(${app_var}.getAppPath(),"vendor","bun",${plat_var},${bin_var}),${path_var}.join(${app_var}.getAppPath(),"..","vendor","bun",${plat_var},${bin_var})];for(let ${out_var} of ${arr_var})if(${fs_var}.existsSync(${out_var}))return ${out_var};return null}
+function findRtk(){let t=process.platform==="win32",c=t?[yh.join(yte.homedir(),".cargo","bin")]:[yh.join(yte.homedir(),".local","bin"),yh.join(yte.homedir(),".cargo","bin"),"/usr/local/bin","/opt/homebrew/bin"];return c}
+EOF
 }
 
-make_app_dir() {
-    local name="$1"
-    local app_dir="$TMP_DIR/$name"
-
-    mkdir -p "$app_dir/resources"
-    printf '%s\n' "$app_dir"
-}
-
-count_marker() {
-    local file="$1"
-    local marker="$2"
-
-    MARKER="$marker" \
-    LC_ALL=C perl -0ne '
-        BEGIN {
-            $marker = $ENV{MARKER};
-        }
-        $count += () = /\Q$marker\E/g;
-        END {
-            print $count || 0;
-        }' \
-        "$file"
-}
-
-assert_count() {
-    local file="$1"
-    local marker="$2"
-    local expected="$3"
-    local actual
-
-    actual="$(count_marker "$file" "$marker")"
-    [[ "$actual" -eq "$expected" ]] ||
-        fail "expected marker count $expected, found $actual: $marker"
+make_fixture_app() {
+    local dir="$1"
+    shift || true
+    mkdir -p "$dir/alma-server/lib" \
+        "$dir/alma-server/resources/bun" \
+        "$dir/alma-server/resources/uv" \
+        "$dir/alma-server/resources/lark-cli" \
+        "$dir/alma-server/resources/rtk"
+    printf 'bun' > "$dir/alma-server/resources/bun/bun"
+    printf 'uv' > "$dir/alma-server/resources/uv/uv"
+    printf 'lark' > "$dir/alma-server/resources/lark-cli/lark-cli"
+    printf 'rtk' > "$dir/alma-server/resources/rtk/rtk"
+    make_sample_server_mjs "$@" > "$dir/alma-server/lib/server.mjs"
 }
 
 assert_fails() {
-    local description="$1"
+    local desc="$1"
     shift
-
-    if "$@" >"$TMP_DIR/expected-failure.log" 2>&1; then
-        fail "$description unexpectedly succeeded"
+    if "$@" >/dev/null 2>&1; then
+        echo "FAIL: expected failure for: $desc" >&2
+        exit 1
     fi
+    echo "  ✓ $desc"
 }
 
-test_activity_recorder_patch() {
-    local app_dir
-    local app_asar
+echo "Running patch unit tests..."
 
-    app_dir="$(make_app_dir activity-recorder)"
-    app_asar="$app_dir/resources/app.asar"
+# 1. Happy path + idempotence via apply-patches.sh
+app1="$TMP_DIR/app1"
+make_fixture_app "$app1"
+"$APPLY_SCRIPT" "$app1" >/dev/null
+for rel in bun/bun uv/uv lark-cli/lark-cli rtk/rtk; do
+    if [[ -e "$app1/alma-server/resources/$rel" ]]; then
+        echo "FAIL: expected $rel to be removed" >&2
+        exit 1
+    fi
+done
+# Second run must skip cleanly
+"$APPLY_SCRIPT" "$app1" >/dev/null
+echo "  ✓ happy path and idempotence"
 
-    cat > "$app_asar" <<'EOF'
-const NT={enabled:!0,outputDir:"/tmp/alma-activity"};
-class Api{initializeActivityRecorder(){try{const e=Ro.getSettings(),t=e?JSON.parse(e.settingsData):{},n=t?.activityRecorder;n&&!1===n.enabled||(this.ensureActivityServices(),this.activityRecorderService?.start())}catch(e){}}}
-EOF
+# 2. Renamed minified identifiers for bun lookup
+app2="$TMP_DIR/app2"
+make_fixture_app "$app2" a b fsMod item pathMod triplet list appMod
+"$APPLY_SCRIPT" "$app2" >/dev/null
+"$APPLY_SCRIPT" "$app2" >/dev/null
+echo "  ✓ renamed minified identifiers"
 
-    "$PATCH_DIR/001-disable-activity-recorder-default.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'enabled:!0,outputDir' 0
-    assert_count "$app_asar" 'enabled:!1,outputDir' 1
-    assert_count "$app_asar" 'n&&!1===n.enabled||(' 0
-    assert_count "$app_asar" 'n&&!!n.enabled&&   (' 1
+# 3. Runtime verification of patched JS using node (if node is available)
+if NODE_BIN="$(command -v node 2>/dev/null)"; then
+    fake_bin="$TMP_DIR/fake-bin"
+    mkdir -p "$fake_bin"
+    printf '#!/bin/sh\n' > "$fake_bin/bun"
+    chmod +x "$fake_bin/bun"
 
-    "$PATCH_DIR/001-disable-activity-recorder-default.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'enabled:!1,outputDir' 1
-    assert_count "$app_asar" 'n&&!!n.enabled&&   (' 1
-}
+    node_out=$(PATH="$fake_bin" "$NODE_BIN" --input-type=module -e "
+        import fs from 'node:fs';
+        import path from 'node:path';
+        const src = fs.readFileSync('$app2/alma-server/lib/server.mjs', 'utf8');
+        const wrapped = src + '\nexport { findBun, findRtk };';
+        const tmp = '$TMP_DIR/check.mjs';
+        const preamble = 'import fsMod from \"node:fs\"; import pathMod from \"node:path\"; const Oj = () => null; const appMod = { getAppPath: () => \"/nonexistent\" }; const yh = pathMod; const yte = { homedir: () => \"/nonexistent\" };\n';
+        fs.writeFileSync(tmp, preamble + wrapped);
+        const mod = await import(tmp);
+        const bunPath = mod.findBun();
+        const rtkDirs = mod.findRtk();
+        if (bunPath !== '$fake_bin/bun') throw new Error('Expected $fake_bin/bun, got ' + bunPath);
+        if (!rtkDirs.includes('/usr/bin')) throw new Error('Expected /usr/bin in rtkDirs: ' + rtkDirs);
+        if (!rtkDirs.includes('$fake_bin')) throw new Error('Expected PATH dir in rtkDirs: ' + rtkDirs);
+        console.log('OK');
+    ")
+    if [[ "$node_out" != "OK" ]]; then
+        echo "FAIL: runtime check failed: $node_out" >&2
+        exit 1
+    fi
+    echo "  ✓ patched JS resolves bun and rtk from PATH and /usr/bin"
+fi
 
-test_activity_recorder_duplicate_marker_fails() {
-    local app_dir
-    local app_asar
+# 4. Partial unbundle state must fail
+app3="$TMP_DIR/app3"
+make_fixture_app "$app3"
+rm -f "$app3/alma-server/resources/uv/uv"
+assert_fails "partial bundled CLI state rejected" "$UNBUNDLE_PATCH" "$app3"
 
-    app_dir="$(make_app_dir activity-recorder-duplicate)"
-    app_asar="$app_dir/resources/app.asar"
+# 5. Missing markers must fail
+app4="$TMP_DIR/app4"
+make_fixture_app "$app4"
+printf 'console.log("changed upstream");\n' > "$app4/alma-server/lib/server.mjs"
+assert_fails "missing server.mjs markers rejected" "$FALLBACK_PATCH" "$app4"
 
-    cat > "$app_asar" <<'EOF'
-const NT={enabled:!0,outputDir:"/tmp/alma-activity"};
-const OTHER={enabled:!0,outputDir:"/tmp/alma-activity-other"};
-class Api{initializeActivityRecorder(){try{const e=Oo.getSettings(),t=e?JSON.parse(e.settingsData):{},n=t?.activityRecorder;n&&!1===n.enabled||(this.ensureActivityServices(),this.activityRecorderService?.start())}catch(e){}}}
-EOF
+# 6. Duplicate markers must fail
+app5="$TMP_DIR/app5"
+make_fixture_app "$app5"
+{ make_sample_server_mjs; make_sample_server_mjs; } > "$app5/alma-server/lib/server.mjs"
+assert_fails "duplicate server.mjs markers rejected" "$FALLBACK_PATCH" "$app5"
 
-    assert_fails "duplicate Activity Recorder default config marker" \
-        "$PATCH_DIR/001-disable-activity-recorder-default.sh" "$app_dir"
-}
+# 7. Partial server.mjs patch (only rtk patched) must fail
+app6="$TMP_DIR/app6"
+make_fixture_app "$app6"
+RTK_BEFORE='".cargo","bin"),"/usr/local/bin","/opt/homebrew/bin"]' \
+RTK_AFTER='".cargo","bin"),"/usr/local/bin","/usr/bin","/opt/homebrew/bin",...(process.env.PATH||"").split(":").filter(Boolean)]' \
+perl -0777 -i -pe 'BEGIN { $a = $ENV{RTK_BEFORE}; $b = $ENV{RTK_AFTER}; } s/\Q$a\E/$b/g' "$app6/alma-server/lib/server.mjs"
+assert_fails "partial server.mjs patch rejected" "$FALLBACK_PATCH" "$app6"
 
-test_activity_recorder_linux_autostart_patch() {
-    local app_dir
-    local app_asar
-
-    app_dir="$(make_app_dir activity-recorder-linux-autostart)"
-    app_asar="$app_dir/resources/app.asar"
-
-    cat > "$app_asar" <<'EOF'
-const NT={enabled:!0,outputDir:"/tmp/alma-activity"};
-class Api{initializeActivityRecorder(){try{const e=Ro.getSettings(),t=e?JSON.parse(e.settingsData):{},n=t?.activityRecorder;(function(e,t){return"linux"===e?!0===t?.enabled:!(t&&!1===t.enabled)})(process.platform,n)&&(this.ensureActivityServices(),this.activityRecorderService?.start())}catch(e){}}}
-EOF
-
-    "$PATCH_DIR/001-disable-activity-recorder-default.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'enabled:!0,outputDir' 0
-    assert_count "$app_asar" 'enabled:!1,outputDir' 1
-    assert_count "$app_asar" 'return"linux"===e?!0===t?.enabled:!(t&&!1===t.enabled)' 0
-    assert_count "$app_asar" 'return"linux"===e?!!t?.enabled   :!(t&&!1===t.enabled)' 1
-
-    "$PATCH_DIR/001-disable-activity-recorder-default.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'enabled:!1,outputDir' 1
-    assert_count "$app_asar" 'return"linux"===e?!!t?.enabled   :!(t&&!1===t.enabled)' 1
-}
-
-test_activity_recorder_headless_linux_autostart_patch() {
-    local app_dir
-    local app_asar
-    local size_before
-
-    app_dir="$(make_app_dir activity-recorder-headless-linux-autostart)"
-    app_asar="$app_dir/resources/app.asar"
-
-    cat > "$app_asar" <<'EOF'
-const TH={enabled:!0,outputDir:"/tmp/alma-activity"};
-class Api{initializeActivityRecorder(){try{const e=pi.getSettings(),t=e?JSON.parse(e.settingsData):{},n=t?.activityRecorder;(function(r,o,n=process.env){return"1"!==n.ALMA_HEADLESS&&("linux"===r?!0===o?.enabled:!(o&&!1===o.enabled))})(process.platform,n)&&(this.ensureActivityServices(),this.activityRecorderService?.start())}catch(e){}}}
-EOF
-    size_before="$(wc -c < "$app_asar")"
-
-    "$PATCH_DIR/001-disable-activity-recorder-default.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'enabled:!0,outputDir' 0
-    assert_count "$app_asar" 'enabled:!1,outputDir' 1
-    assert_count "$app_asar" '"linux"===r?!0===o?.enabled:!(o&&!1===o.enabled)' 0
-    assert_count "$app_asar" '"linux"===r?!!o?.enabled   :!(o&&!1===o.enabled)' 1
-    [[ "$(wc -c < "$app_asar")" -eq "$size_before" ]] ||
-        fail "headless Linux Activity Recorder patch changed app.asar size"
-
-    "$PATCH_DIR/001-disable-activity-recorder-default.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'enabled:!1,outputDir' 1
-    assert_count "$app_asar" '"linux"===r?!!o?.enabled   :!(o&&!1===o.enabled)' 1
-}
-
-test_auto_update_patch() {
-    local app_dir
-    local app_asar
-
-    app_dir="$(make_app_dir auto-update)"
-    app_asar="$app_dir/resources/app.asar"
-
-    cat > "$app_asar" <<'EOF'
-import{app as n}from"electron";import p,{dirname as q,join as H}from"path";
-function ni(){if(!ti){const e=Vr("electron-updater");ti=e.autoUpdater,ti.logger={info:Qr.info,warn:Qr.warn,error:Qr.error,debug:Qr.log},!n.isPackaged&&T(Kr)&&(ti.updateConfigPath=Kr,ti.forceDevUpdateConfig=!0,Qr.info(`Using dev update config: ${Kr}`))}return ti}
-function di(){const e=H(process.resourcesPath,"app-update.yml");const t=H(process.resourcesPath,"app-update.yml");return T(e)||T(t)}
-const identity=path.join(process.resourcesPath, "package-type");console.info("Checking for beta autoupdate feature for deb/rpm distributions");
-EOF
-
-    "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'H(process.resourcesPath,"app-update.yml")' 0
-    assert_count "$app_asar" 'H(q(n.getAppPath()),"app-update.yml")/**/' 2
-    assert_count "$app_asar" '!n.isPackaged&&T(Kr)&&(ti.updateConfigPath=Kr,ti.forceDevUpdateConfig=!0,Qr.info(`Using dev update config: ${Kr}`))' 0
-    assert_count "$app_asar" '/*alma-linux*/T(H(q(n.getAppPath()),"app-update.yml"))&&(ti.updateConfigPath=H(q(n.getAppPath()),"app-update.yml"))' 1
-    assert_count "$app_asar" 'path.join(process.resourcesPath, "package-type")' 0
-    assert_count "$app_asar" 'path.join(process.env.APPDIR||process.resourcesPath,"package-type")' 1
-
-    "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'H(q(n.getAppPath()),"app-update.yml")/**/' 2
-    assert_count "$app_asar" '/*alma-linux*/T(H(q(n.getAppPath()),"app-update.yml"))&&(ti.updateConfigPath=H(q(n.getAppPath()),"app-update.yml"))' 1
-    assert_count "$app_asar" 'path.join(process.env.APPDIR||process.resourcesPath,"package-type")' 1
-}
-
-test_auto_update_patch_renamed_aliases() {
-    local app_dir
-    local app_asar
-
-    app_dir="$(make_app_dir auto-update-renamed-aliases)"
-    app_asar="$app_dir/resources/app.asar"
-
-    cat > "$app_asar" <<'EOF'
-import{app as n}from"electron";import q,{dirname as H,join as X}from"path";
-function Qr(){if(!Kr){const e=Hr("electron-updater");Kr=e.autoUpdater,Kr.logger={info:Yr.info,warn:Yr.warn,error:Yr.error,debug:Yr.log},!n.isPackaged&&E(Xr)&&(Kr.updateConfigPath=Xr,Kr.forceDevUpdateConfig=!0,Yr.info(`Using dev update config: ${Xr}`))}return Kr}
-function ii(){return Jr.has(process.platform)&&function(){if(n.isPackaged){const e=X(process.resourcesPath,"app-update.yml");return E(e)}return E(Xr)}()}
-function prewarm(){const e=n.isPackaged?X(process.resourcesPath,"app-update.yml"):Xr;return E(e)}
-const identity=path.join(process.resourcesPath,"package-type");console.info("Checking for beta autoupdate feature for deb/rpm distributions");
-EOF
-
-    "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'X(process.resourcesPath,"app-update.yml")' 0
-    assert_count "$app_asar" 'X(H(n.getAppPath()),"app-update.yml")/**/' 2
-    assert_count "$app_asar" '!n.isPackaged&&E(Xr)&&(Kr.updateConfigPath=Xr,Kr.forceDevUpdateConfig=!0,Yr.info(`Using dev update config: ${Xr}`))' 0
-    assert_count "$app_asar" '/*alma-linux*/E(X(H(n.getAppPath()),"app-update.yml"))&&(Kr.updateConfigPath=X(H(n.getAppPath()),"app-update.yml"))' 1
-    assert_count "$app_asar" 'path.join(process.resourcesPath,"package-type")' 0
-    assert_count "$app_asar" 'path.join(process.env.APPDIR||process.resourcesPath,"package-type")' 1
-
-    "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'X(H(n.getAppPath()),"app-update.yml")/**/' 2
-    assert_count "$app_asar" '/*alma-linux*/E(X(H(n.getAppPath()),"app-update.yml"))&&(Kr.updateConfigPath=X(H(n.getAppPath()),"app-update.yml"))' 1
-    assert_count "$app_asar" 'path.join(process.env.APPDIR||process.resourcesPath,"package-type")' 1
-}
-
-test_auto_update_patch_symbol_aliases() {
-    local app_dir
-    local app_asar
-
-    app_dir="$(make_app_dir auto-update-symbol-aliases)"
-    app_asar="$app_dir/resources/app.asar"
-
-    cat > "$app_asar" <<'EOF'
-import{app as a}from"electron";import p,{dirname as _,join as $}from"path";
-function uo(){if(!u){const r=R("electron-updater");u=r.autoUpdater,u.logger={info:l.info,warn:l.warn,error:l.error,debug:l.log},!a.isPackaged&&e(c)&&(u.updateConfigPath=c,u.forceDevUpdateConfig=!0,l.info(`Using dev update config: ${c}`))}return u}
-function so(){const r=$(process.resourcesPath,"app-update.yml");const t=$(process.resourcesPath,"app-update.yml");return e(r)||e(t)}
-const identity=path.join(process.resourcesPath, "package-type");console.info("Checking for beta autoupdate feature for deb/rpm distributions");
-EOF
-
-    "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" '$(process.resourcesPath,"app-update.yml")' 0
-    assert_count "$app_asar" '$(_(a.getAppPath()),"app-update.yml")/**/' 2
-    assert_count "$app_asar" '!a.isPackaged&&e(c)&&(u.updateConfigPath=c,u.forceDevUpdateConfig=!0,l.info(`Using dev update config: ${c}`))' 0
-    assert_count "$app_asar" '/*xxxxx*/e($(_(a.getAppPath()),"app-update.yml"))&&(u.updateConfigPath=$(_(a.getAppPath()),"app-update.yml"))' 1
-    assert_count "$app_asar" 'path.join(process.resourcesPath, "package-type")' 0
-    assert_count "$app_asar" 'path.join(process.env.APPDIR||process.resourcesPath,"package-type")' 1
-
-    "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" '$(_(a.getAppPath()),"app-update.yml")/**/' 2
-    assert_count "$app_asar" '/*xxxxx*/e($(_(a.getAppPath()),"app-update.yml"))&&(u.updateConfigPath=$(_(a.getAppPath()),"app-update.yml"))' 1
-    assert_count "$app_asar" 'path.join(process.env.APPDIR||process.resourcesPath,"package-type")' 1
-}
-
-test_auto_update_patch_three_markers() {
-    local app_dir
-    local app_asar
-
-    app_dir="$(make_app_dir auto-update-three-markers)"
-    app_asar="$app_dir/resources/app.asar"
-
-    cat > "$app_asar" <<'EOF'
-import{app as n}from"electron";import p,{dirname as q,join as H}from"path";
-function ni(){if(!ti){const e=Vr("electron-updater");ti=e.autoUpdater,ti.logger={info:Qr.info,warn:Qr.warn,error:Qr.error,debug:Qr.log},!n.isPackaged&&T(Kr)&&(ti.updateConfigPath=Kr,ti.forceDevUpdateConfig=!0,Qr.info(`Using dev update config: ${Kr}`))}return ti}
-function di(){const e=H(process.resourcesPath,"app-update.yml");const t=H(process.resourcesPath,"app-update.yml");const o=H(process.resourcesPath,"app-update.yml");return T(e)||T(t)||T(o)}
-const identity=path.join(process.resourcesPath, "package-type");console.info("Checking for beta autoupdate feature for deb/rpm distributions");
-EOF
-
-    "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'H(process.resourcesPath,"app-update.yml")' 0
-    assert_count "$app_asar" 'H(q(n.getAppPath()),"app-update.yml")/**/' 3
-
-    "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir" >/dev/null
-    assert_count "$app_asar" 'H(q(n.getAppPath()),"app-update.yml")/**/' 3
-}
-
-test_auto_update_duplicate_marker_fails() {
-    local app_dir
-    local app_asar
-
-    app_dir="$(make_app_dir auto-update-duplicate)"
-    app_asar="$app_dir/resources/app.asar"
-
-    cat > "$app_asar" <<'EOF'
-import{app as n}from"electron";import p,{dirname as q,join as H}from"path";
-function ni(){if(!ti){const e=Vr("electron-updater");ti=e.autoUpdater,ti.logger={info:Qr.info,warn:Qr.warn,error:Qr.error,debug:Qr.log},!n.isPackaged&&T(Kr)&&(ti.updateConfigPath=Kr,ti.forceDevUpdateConfig=!0,Qr.info(`Using dev update config: ${Kr}`))}return ti}
-function di(){const e=H(process.resourcesPath,"app-update.yml");const t=H(process.resourcesPath,"app-update.yml");const o=H(process.resourcesPath,"app-update.yml");const r=H(process.resourcesPath,"app-update.yml");return T(e)||T(t)||T(o)||T(r)}
-const identity=path.join(process.resourcesPath, "package-type");console.info("Checking for beta autoupdate feature for deb/rpm distributions");
-EOF
-
-    assert_fails "duplicate auto-update support marker" \
-        "$PATCH_DIR/002-fix-system-auto-update.sh" "$app_dir"
-}
-
-test_activity_recorder_patch
-test_activity_recorder_duplicate_marker_fails
-test_activity_recorder_linux_autostart_patch
-test_activity_recorder_headless_linux_autostart_patch
-test_auto_update_patch
-test_auto_update_patch_renamed_aliases
-test_auto_update_patch_symbol_aliases
-test_auto_update_patch_three_markers
-test_auto_update_duplicate_marker_fails
-
-echo "Patch fixture tests passed"
+echo "All patch unit tests passed!"

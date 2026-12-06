@@ -1,9 +1,9 @@
-name: Package Alma Linux
+name: Package Alma Lite
 
 on:
   schedule:
-    - cron: '0 */8 * * *' 
-  workflow_dispatch:      # Allow manual trigger
+    - cron: '0 */8 * * *'
+  workflow_dispatch:
     inputs:
       release:
         description: 'Create GitHub Release'
@@ -21,19 +21,19 @@ permissions:
 
 jobs:
   check-and-build:
-    runs-on: ubuntu-24.04  # Fixed Ubuntu version
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # Full history for tag checking
+          fetch-depth: 0
 
       - name: Install dependencies
         run: |
           echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
           sudo apt-get update
-          sudo apt-get install -y binutils tar xz-utils wget curl libarchive-tools nfpm
+          sudo apt-get install -y binutils tar xz-utils zstd wget curl libarchive-tools nfpm
           npm install --prefix "$RUNNER_TEMP/app-builder-bin" app-builder-bin@4.2.0
           APP_BUILDER_PATH=$(node -p "require('$RUNNER_TEMP/app-builder-bin/node_modules/app-builder-bin').appBuilderPath")
           chmod +x "$APP_BUILDER_PATH"
@@ -42,7 +42,7 @@ jobs:
 
       - name: Install yq
         run: |
-          YQ_VERSION=v4.53.3
+          YQ_VERSION=v4.54.3
           sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64
           sudo chmod +x /usr/local/bin/yq
 
@@ -62,9 +62,6 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "release_date=$RELEASE_DATE" >> $GITHUB_OUTPUT
 
-          # Upstream publishes a separate arm64 manifest a few minutes after the
-          # amd64 one. Build arm64 packages only when it reports the same
-          # version; otherwise release amd64 only rather than blocking.
           ARM64_AVAILABLE=false
           if curl -fsSL https://updates.alma.now/latest-linux-arm64.yml -o latest-linux-arm64.yml; then
             ARM64_VERSION=$(yq .version latest-linux-arm64.yml)
@@ -79,7 +76,6 @@ jobs:
           fi
           echo "arm64_available=$ARM64_AVAILABLE" >> $GITHUB_OUTPUT
 
-          # Set SOURCE_DATE_EPOCH for reproducible builds (use release date)
           SOURCE_DATE_EPOCH=$(date -d "$RELEASE_DATE" +%s 2>/dev/null || date -j -f "%Y-%m-%dT%H:%M:%S" "${RELEASE_DATE%%.*}" +%s 2>/dev/null || echo "$(date +%s)")
           echo "source_date_epoch=$SOURCE_DATE_EPOCH" >> $GITHUB_OUTPUT
 
@@ -95,9 +91,6 @@ jobs:
 
           if git ls-remote --tags origin | grep -q "refs/tags/v$VERSION$"; then
             if [[ "${{ inputs.force_rebuild }}" == "true" ]]; then
-              # Manual rebuild of an already published version (for example after a
-              # packaging change). Remove the release and tag so the normal tag and
-              # release steps below can recreate them from this run's artifacts.
               echo "Version v$VERSION already exists, force_rebuild requested: deleting release and tag"
               gh release delete "v$VERSION" --cleanup-tag --yes || git push --delete origin "v$VERSION" || true
               git tag -d "v$VERSION" 2>/dev/null || true
@@ -121,7 +114,6 @@ jobs:
           wget -q --show-progress -O alma-amd64.deb "https://updates.alma.now/$DEB_URL"
 
           echo "Verifying checksum..."
-          # Convert Base64 SHA-512 to hex format
           EXPECTED_SHA512_HEX=$(echo "$EXPECTED_SHA512_B64" | base64 -d | xxd -p -c 256)
           echo "$EXPECTED_SHA512_HEX  alma-amd64.deb" | sha512sum -c -
 
@@ -139,27 +131,16 @@ jobs:
           chmod +x scripts/apply-patches.sh scripts/patches/*.sh
           ./scripts/apply-patches.sh "extracted/data/$(cat extracted/APP_PATH)"
 
-      - name: Determine Electron version (amd64)
-        if: steps.check.outputs.skip != 'true'
-        id: electron
-        run: |
-          chmod +x scripts/determine-electron.sh
-          ELECTRON_MAJOR=$(./scripts/determine-electron.sh)
-          echo "electron_major=$ELECTRON_MAJOR" >> $GITHUB_OUTPUT
-          echo "Detected Electron major version: $ELECTRON_MAJOR"
-
       - name: Build all packages (amd64)
         if: steps.check.outputs.skip != 'true'
         env:
           SOURCE_DATE_EPOCH: ${{ steps.version.outputs.source_date_epoch }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
           chmod +x scripts/build-packages.sh
-          ./scripts/build-packages.sh \
-            "${{ steps.version.outputs.version }}" \
-            "${{ steps.electron.outputs.electron_major }}"
+          ./scripts/build-packages.sh "${{ steps.version.outputs.version }}"
 
-      # arm64 reuses the same scripts. extract-deb.sh recreates extracted/, so
-      # the amd64 tree is gone after this point; its packages are already in dist/.
       - name: Download DEB package (arm64)
         if: steps.check.outputs.skip != 'true' && steps.version.outputs.arm64_available == 'true'
         run: |
@@ -186,22 +167,14 @@ jobs:
         run: |
           ./scripts/apply-patches.sh "extracted/data/$(cat extracted/APP_PATH)"
 
-      - name: Determine Electron version (arm64)
-        if: steps.check.outputs.skip != 'true' && steps.version.outputs.arm64_available == 'true'
-        id: electron_arm64
-        run: |
-          ELECTRON_MAJOR=$(./scripts/determine-electron.sh)
-          echo "electron_major=$ELECTRON_MAJOR" >> $GITHUB_OUTPUT
-          echo "Detected Electron major version: $ELECTRON_MAJOR"
-
       - name: Build all packages (arm64)
         if: steps.check.outputs.skip != 'true' && steps.version.outputs.arm64_available == 'true'
         env:
           SOURCE_DATE_EPOCH: ${{ steps.version.outputs.source_date_epoch }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          ./scripts/build-packages.sh \
-            "${{ steps.version.outputs.version }}" \
-            "${{ steps.electron_arm64.outputs.electron_major }}"
+          ./scripts/build-packages.sh "${{ steps.version.outputs.version }}"
 
       - name: Extract release notes
         if: steps.check.outputs.skip != 'true'
@@ -212,7 +185,7 @@ jobs:
           echo "$NOTES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
 
-      - name: Generate latest.yml
+      - name: Generate latest-linux manifests
         if: steps.check.outputs.skip != 'true'
         env:
           NOTES: ${{ steps.notes.outputs.notes }}
@@ -229,13 +202,13 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         uses: actions/upload-artifact@v7
         with:
-          name: alma-linux-packages-${{ steps.version.outputs.version }}
+          name: alma-lite-packages-${{ steps.version.outputs.version }}
           path: |
+            dist/*.deb
             dist/*.rpm
             dist/*.pkg.tar.zst
             dist/*.blockmap
             dist/latest-linux*.yml
-            dist/system-linux*.yml
           retention-days: 5
 
       - name: Create git tag
@@ -254,53 +227,48 @@ jobs:
           NOTES: ${{ steps.notes.outputs.notes }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          ELECTRON_MAJOR="${{ steps.electron.outputs.electron_major }}"
           ARM64_AVAILABLE="${{ steps.version.outputs.arm64_available }}"
 
           if [[ "$ARM64_AVAILABLE" == "true" ]]; then
-            ARCH_LINE="Packages are published for **x86_64** and **aarch64** (arm64). Pick the file matching your CPU architecture; auto-update selects the right manifest automatically."
-            STANDALONE_ARM64="
-          - \`alma-${VERSION}-1-aarch64.pkg.tar.zst\` - For Arch Linux ARM (aarch64)"
-            SYSTEM_ARM64="
-          - \`alma-system-${VERSION}-1.aarch64.rpm\` - aarch64, requires a compatible distribution-provided Electron runtime
-          - \`alma-system-${VERSION}-1-aarch64.pkg.tar.zst\` - aarch64, requires: \`electron${ELECTRON_MAJOR}\`"
+            ARCH_LINE="Packages are published for **x86_64** (\`amd64\`) and **aarch64** (\`arm64\`). Pick the file matching your CPU architecture; auto-update selects the right manifest automatically."
+            ARM64_PKGS="
+          - \`alma-desktop-${VERSION}-1-aarch64.pkg.tar.zst\` - For Arch Linux ARM (aarch64)
+          - \`alma-${VERSION}-1.aarch64.rpm\` - For Fedora / RHEL / openSUSE (aarch64)
+          - \`alma-${VERSION}-linux-arm64.deb\` - For Debian / Ubuntu (arm64)"
             MANIFEST_ARM64="
-          - \`latest-linux-arm64.yml\` / \`system-linux-arm64.yml\` - The same manifests for aarch64 installs (electron-updater picks them by CPU architecture)"
+          - \`latest-linux-arm64.yml\` - Update manifest for arm64 / aarch64 installs"
           else
-            ARCH_LINE="Upstream did not publish an arm64 build for this version, so only **x86_64** packages are included."
-            STANDALONE_ARM64=""
-            SYSTEM_ARM64=""
+            ARCH_LINE="Upstream did not publish an arm64 build for this version, so only **x86_64** (\`amd64\`) packages are included."
+            ARM64_PKGS=""
             MANIFEST_ARM64=""
           fi
 
-          # Create release notes with package information
           cat > release-notes.md << EOF
           $NOTES
 
           ---
 
-          ## Package Variants
+          ## Packages (Alma Lite)
 
-          This release provides **standalone** packages for pacman only and **System** packages.
+          These packages repackage upstream \`alma-native\` without the bundled \`bun\`, \`uv\`, \`rtk\`, and \`lark-cli\` binaries (~166 MB smaller unpacked) so Alma uses your host system binaries instead. The bundled Node.js runtime is retained for \`better-sqlite3\` ABI compatibility.
 
           ${ARCH_LINE}
 
-          ### Standalone Packages
-          Include the full Electron ${ELECTRON_MAJOR} runtime (~300-500 MB):
-          - \`alma-${VERSION}-1-x86_64.pkg.tar.zst\` - For Arch Linux, Manjaro${STANDALONE_ARM64}
+          ### Downloads
+          - \`alma-desktop-${VERSION}-1-x86_64.pkg.tar.zst\` - For Arch Linux, Manjaro (x86_64)
+          - \`alma-${VERSION}-1.x86_64.rpm\` - For Fedora / RHEL / openSUSE (x86_64)
+          - \`alma-${VERSION}-linux-amd64.deb\` - For Debian / Ubuntu (amd64)${ARM64_PKGS}
 
-          ### System Packages
-          Require a matching system Electron ${ELECTRON_MAJOR} runtime (~50-100 MB). The launcher rejects Electron executables whose major version does not match.
-          - \`alma-system-${VERSION}-1.x86_64.rpm\` - Requires a compatible distribution-provided Electron runtime
-          - \`alma-system-${VERSION}-1-x86_64.pkg.tar.zst\` - Requires: \`electron${ELECTRON_MAJOR}\`${SYSTEM_ARM64}
+          ### Optional System Tools
+          Install the tools you need from your distribution or upstream installers (must be on \`PATH\`):
+          - \`bun\` - JavaScript/TypeScript runtime for plugins, skills, and local TTS worker
+          - \`uv\` - Python package/environment manager for skills
+          - \`rtk\` - CLI proxy for LLM token compression
+          - \`lark-cli\` - Feishu/Lark integration CLI
 
-          ### Auto-Update Configuration
-          - \`latest-linux.yml\` - Standalone/default update manifest pointing to this repository
-          - \`system-linux.yml\` - System-package update manifest used by packages with \`channel: system\`${MANIFEST_ARM64}
+          ### Auto-Update Metadata
+          - \`latest-linux.yml\` - Update manifest pointing to this repository${MANIFEST_ARM64}
           - \`*.blockmap\` - Differential update metadata for each published package file
-
-          ### Privacy Default
-          Packages built by this repository disable Alma's Activity Recorder by default on first run. Users can enable it explicitly with \`alma activity start\` or \`alma activity config set enabled true\`.
 
           For installation instructions, see the [README](https://github.com/${{ github.repository }}).
           EOF
@@ -308,11 +276,11 @@ jobs:
           gh release create "v$VERSION" \
             --title "Alma v$VERSION" \
             --notes-file release-notes.md \
-            dist/*-system-*.rpm \
+            dist/*.deb \
+            dist/*.rpm \
             dist/*.pkg.tar.zst \
             dist/*.blockmap \
-            dist/latest-linux*.yml \
-            dist/system-linux*.yml
+            dist/latest-linux*.yml
 
       - name: Prune old release assets
         env:
@@ -327,7 +295,6 @@ jobs:
           echo "## Build Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Version:** ${{ steps.version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Electron:** ${{ steps.electron.outputs.electron_major }}" >> $GITHUB_STEP_SUMMARY
           echo "**arm64 packages:** ${{ steps.version.outputs.arm64_available }}" >> $GITHUB_STEP_SUMMARY
           echo "**Release Date:** ${{ steps.version.outputs.release_date }}" >> $GITHUB_STEP_SUMMARY
           echo "**Released:** ${{ github.event_name == 'schedule' || inputs.release }}" >> $GITHUB_STEP_SUMMARY
@@ -336,7 +303,7 @@ jobs:
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "| Package | Size |" >> $GITHUB_STEP_SUMMARY
           echo "|---------|------|" >> $GITHUB_STEP_SUMMARY
-          ls -lh dist/*.{rpm,pkg.tar.zst,deb} 2>/dev/null | awk '{printf "| %s | %s |\n", $9, $5}' >> $GITHUB_STEP_SUMMARY
+          ls -lh dist/*.{deb,rpm,pkg.tar.zst} 2>/dev/null | awk '{printf "| %s | %s |\n", $9, $5}' >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "### Generated Blockmaps" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

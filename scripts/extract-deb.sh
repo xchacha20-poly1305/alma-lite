@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Extract DEB package to get app content and maintainer scripts
-# Usage: ./extract-deb.sh <path-to-deb-file>
+# Extract upstream Alma DEB package to get app content and maintainer scripts
+# Usage: ./scripts/extract-deb.sh <path-to-deb-file>
 
 DEB_FILE="${1:?DEB file path required}"
 
@@ -23,6 +23,8 @@ if ar p "$DEB_FILE" control.tar.gz 2>/dev/null | tar xzf - -C extracted/DEBIAN 2
     echo "  ✓ Extracted control.tar.gz"
 elif ar p "$DEB_FILE" control.tar.xz 2>/dev/null | tar xJf - -C extracted/DEBIAN 2>/dev/null; then
     echo "  ✓ Extracted control.tar.xz"
+elif ar p "$DEB_FILE" control.tar.zst 2>/dev/null | tar --zstd -xf - -C extracted/DEBIAN 2>/dev/null; then
+    echo "  ✓ Extracted control.tar.zst"
 else
     echo "Error: Failed to extract control archive" >&2
     exit 1
@@ -41,12 +43,11 @@ else
     exit 1
 fi
 
-# Detect installation path (search all subdirectories in /opt)
+# Detect installation path in /opt (alma-native installs to /opt/alma)
 APP_PATH=""
 if [[ -d "extracted/data/opt" ]]; then
-    # Find the first directory in /opt that contains resources/app.asar
     while IFS= read -r -d '' dir; do
-        if [[ -f "$dir/resources/app.asar" ]]; then
+        if [[ -f "$dir/alma" && -f "$dir/alma-server/lib/server.mjs" ]]; then
             APP_PATH="${dir#extracted/data/}"
             break
         fi
@@ -54,11 +55,11 @@ if [[ -d "extracted/data/opt" ]]; then
 fi
 
 if [[ -z "$APP_PATH" ]]; then
-    echo "Error: Could not find application directory in /opt" >&2
+    echo "Error: Could not find alma-native application directory in /opt" >&2
     echo "Available directories:" >&2
     ls -la extracted/data/opt/ 2>/dev/null || echo "  (none)" >&2
     echo ""
-    echo "Looking for a directory containing resources/app.asar" >&2
+    echo "Looking for a directory containing alma and alma-server/lib/server.mjs" >&2
     exit 1
 fi
 
@@ -66,7 +67,9 @@ echo "  ✓ Found application at: $APP_PATH"
 
 # Verify critical files exist
 CRITICAL_FILES=(
-    "extracted/data/$APP_PATH/resources/app.asar"
+    "extracted/data/$APP_PATH/alma"
+    "extracted/data/$APP_PATH/alma-server/lib/server.mjs"
+    "extracted/data/$APP_PATH/alma-server/runtime/alma-server"
     "extracted/DEBIAN/control"
 )
 
@@ -79,7 +82,7 @@ for file in "${CRITICAL_FILES[@]}"; do
     echo "  ✓ Found: $file"
 done
 
-# Optional: Check for maintainer scripts
+# Mark maintainer scripts executable if present
 for script in postinst preinst prerm postrm; do
     if [[ -f "extracted/DEBIAN/$script" ]]; then
         echo "  ✓ Found maintainer script: $script"

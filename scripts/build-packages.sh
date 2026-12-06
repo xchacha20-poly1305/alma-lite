@@ -1,23 +1,22 @@
 #!/bin/bash
 set -euo pipefail
 
-# Build all package variants using nfpm
-# Usage: ./build-packages.sh <VERSION> <ELECTRON_MAJOR>
+# Build unbundled Pacman, RPM, and DEB packages for Alma using nfpm.
+# Usage: ./scripts/build-packages.sh <VERSION>
 
 VERSION="${1:?VERSION required}"
-ELECTRON_MAJOR="${2:?ELECTRON_MAJOR required}"
+REPO_OWNER="${REPO_OWNER:-xchacha20-poly1305}"
+REPO_NAME="${REPO_NAME:-alma-lite}"
 
 if [[ ! -f "extracted/APP_PATH" ]]; then
-    echo "Error: Run extract-deb.sh first" >&2
+    echo "Error: Run scripts/extract-deb.sh first" >&2
     exit 1
 fi
 
 APP_PATH=$(cat extracted/APP_PATH)
 BASE_PATH="extracted/data/$APP_PATH"
 
-# Derive the package architecture from the upstream DEB so amd64 and arm64
-# builds share one pipeline. nfpm passes these names through unchanged, and
-# they match what RPM and Pacman expect (x86_64 / aarch64).
+# Derive architectures from the upstream DEB so amd64 and arm64 share one pipeline.
 DEB_ARCH=$(sed -n 's/^Architecture:[[:space:]]*//p' extracted/DEBIAN/control | head -n 1)
 case "$DEB_ARCH" in
     amd64) PKG_ARCH="x86_64" ;;
@@ -28,7 +27,7 @@ case "$DEB_ARCH" in
         ;;
 esac
 
-# Set SOURCE_DATE_EPOCH for reproducible builds if not already set
+# Set SOURCE_DATE_EPOCH for reproducible builds if not already set.
 if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
     if SOURCE_DATE_EPOCH=$(git log -1 --format=%ct 2>/dev/null); then
         echo "SOURCE_DATE_EPOCH not set, using git HEAD timestamp: $SOURCE_DATE_EPOCH" >&2
@@ -62,11 +61,11 @@ normalize_package() {
 }
 
 set_package_type() {
-    local resources_dir="$1"
+    local app_dir="$1"
     local package_type="$2"
 
-    printf '%s\n' "$package_type" > "$resources_dir/package-type"
-    normalize_package "$resources_dir/package-type"
+    printf '%s\n' "$package_type" > "$app_dir/package-type"
+    normalize_package "$app_dir/package-type"
 }
 
 prepare_app_builder_candidate() {
@@ -113,6 +112,10 @@ generate_blockmap() {
     local package_path="$1"
     local blockmap_path="${package_path}.blockmap"
 
+    if [[ "${SKIP_BLOCKMAP:-0}" == "1" ]]; then
+        return 0
+    fi
+
     APP_BUILDER_PATH=$(resolve_app_builder)
     "$APP_BUILDER_PATH" blockmap \
         --input "$package_path" \
@@ -121,6 +124,19 @@ generate_blockmap() {
 }
 
 NFPM_MTIME="$(format_epoch_rfc3339)"
+
+append_yaml_list() {
+    local config_path="$1"
+    local field="$2"
+    shift 2
+
+    [[ $# -gt 0 ]] || return 0
+    printf '%s:\n' "$field" >> "$config_path"
+    local item
+    for item in "$@"; do
+        printf '  - "%s"\n' "$item" >> "$config_path"
+    done
+}
 
 append_script_if_exists() {
     local config_path="$1"
@@ -146,18 +162,6 @@ append_scripts_section() {
 
     [[ "$has_scripts" -eq 1 ]] || return 0
     echo "scripts:" >> "$config_path"
-}
-
-append_list_item_if_set() {
-    local config_path="$1"
-    local field="$2"
-    local value="$3"
-
-    [[ -n "$value" ]] || return 0
-    {
-        printf '%s:\n' "$field"
-        printf '  - %s\n' "$value"
-    } >> "$config_path"
 }
 
 append_contents() {
@@ -186,16 +190,12 @@ append_contents() {
     fi
 }
 
-write_nfpm_config() {
+write_nfpm_header() {
     local config_path="$1"
     local package_name="$2"
     local arch="$3"
     local description="$4"
     local source_dir="$5"
-    local packager="$6"
-    local depends="${7:-}"
-    local conflicts="${8:-}"
-    local rpm_summary="${9:-$description}"
 
     cat > "$config_path" << EOF
 name: $package_name
@@ -215,26 +215,6 @@ mtime: $NFPM_MTIME
 EOF
 
     append_contents "$config_path" "$source_dir"
-
-    append_list_item_if_set "$config_path" depends "$depends"
-    append_list_item_if_set "$config_path" conflicts "$conflicts"
-
-    if [[ "$packager" == "rpm" ]]; then
-        cat >> "$config_path" << EOF
-rpm:
-  summary: $rpm_summary
-EOF
-    elif [[ "$packager" == "archlinux" ]]; then
-        cat >> "$config_path" << EOF
-archlinux:
-  packager: $MAINTAINER
-EOF
-    elif [[ "$packager" == "deb" ]]; then
-        cat >> "$config_path" << EOF
-deb:
-  compression: xz
-EOF
-    fi
 }
 
 build_nfpm_package() {
@@ -250,186 +230,171 @@ build_nfpm_package() {
     generate_blockmap "$target_path"
 }
 
-echo "Building packages for Alma v$VERSION (Electron $ELECTRON_MAJOR, $PKG_ARCH)"
+echo "Building Alma Lite packages for v$VERSION ($PKG_ARCH / $DEB_ARCH)"
 echo "Source: $BASE_PATH (upstream DEB arch: $DEB_ARCH)"
+echo "Update repo: ${REPO_OWNER}/${REPO_NAME}"
 echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH ($(format_epoch))"
 echo "nFPM mtime: $NFPM_MTIME"
 echo ""
 
-# Create dist directory
 mkdir -p dist
 
-# Replace app-update.yml in standalone packages to point to this repository
-echo "Updating app-update.yml for standalone packages..."
-if [[ -f "$BASE_PATH/resources/app-update.yml" ]]; then
-    cat > "$BASE_PATH/resources/app-update.yml" << 'EOF'
-provider: github
-owner: xchacha20-poly1305
-repo: alma-linux
-updaterCacheDirName: alma-updater
-url: https://github.com/xchacha20-poly1305/alma-linux/releases/download/
-EOF
-fi
-
+# Apply repository patches (remove bundled bun/uv/lark-cli/rtk and patch server.mjs).
 ./scripts/apply-patches.sh "$BASE_PATH"
 
-# Normalize timestamps after all standalone package content changes.
-echo "Normalizing standalone file timestamps..."
-normalize_timestamps extracted/data extracted/DEBIAN
+# Point app-update.yml to this repository's GitHub Releases.
+echo "Updating app-update.yml..."
+cat > "$BASE_PATH/app-update.yml" << EOF
+provider: github
+owner: ${REPO_OWNER}
+repo: ${REPO_NAME}
+channel: latest
+product: alma-native
+EOF
+
+# Create pacman-specific desktop/icon cache hook scripts (pacman owns /usr/bin/alma directly).
+cat > extracted/pacman-postinst.sh << 'EOF'
+#!/bin/sh
+if command -v update-mime-database >/dev/null 2>&1; then update-mime-database /usr/share/mime || true; fi
+if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database /usr/share/applications || true; fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true; fi
+EOF
+chmod +x extracted/pacman-postinst.sh
+
+# Normalize timestamps after all content mutations.
+echo "Normalizing file timestamps..."
+normalize_timestamps extracted/data extracted/DEBIAN extracted/pacman-postinst.sh
 echo "  ✓ Timestamps normalized to $(format_epoch)"
 echo ""
 
 # Common metadata
-DESCRIPTION="Elegant AI Provider Orchestration"
+DESCRIPTION="Elegant AI Provider Orchestration (uses system bun, uv, rtk, and lark-cli)"
 VENDOR="Alma"
 MAINTAINER="安容 <HystericalDragons@proton.me>"
 LICENSE="Proprietary"
 URL="https://alma.now"
 
-STANDALONE_PACMAN="dist/alma-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst"
-SYSTEM_RPM="dist/alma-system-${VERSION}-1.${PKG_ARCH}.rpm"
-SYSTEM_PACMAN="dist/alma-system-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst"
+PACMAN_PKG="dist/alma-desktop-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst"
+RPM_PKG="dist/alma-${VERSION}-1.${PKG_ARCH}.rpm"
+DEB_PKG="dist/alma-${VERSION}-linux-${DEB_ARCH}.deb"
 
 # =============================================================================
-# STANDALONE PACKAGES (include full Electron runtime)
+# 1. Pacman (Arch Linux, Manjaro, etc.) — named alma-desktop
 # =============================================================================
-
-echo "=== Building Standalone Packages ==="
+echo "[1/3] Building Pacman package (alma-desktop)..."
+set_package_type "$BASE_PATH" pacman
+write_nfpm_header extracted/nfpm-archlinux.yaml \
+    alma-desktop \
+    "$PKG_ARCH" \
+    "$DESCRIPTION" \
+    extracted/data
+cat >> extracted/nfpm-archlinux.yaml << EOF
+  - src: /opt/alma/alma
+    dst: /usr/bin/alma
+    type: symlink
+EOF
+append_yaml_list extracted/nfpm-archlinux.yaml depends \
+    "gtk3" \
+    "webkit2gtk-4.1"
+append_yaml_list extracted/nfpm-archlinux.yaml suggests \
+    "bun: JavaScript/TypeScript runtime for plugins, skills, and local TTS worker" \
+    "uv: Python package and environment manager for skills" \
+    "rtk: CLI proxy for LLM token compression" \
+    "lark-cli: Feishu/Lark integration CLI" \
+    "herdr-core: Terminal multiplexer and coding-agent session daemon for Herdr integration"
+append_yaml_list extracted/nfpm-archlinux.yaml conflicts \
+    "alma-system" \
+    "alma-desktop-bin" \
+    "alma-appimage"
+append_yaml_list extracted/nfpm-archlinux.yaml replaces \
+    "alma-system" \
+    "alma-desktop-bin" \
+    "alma-appimage"
+cat >> extracted/nfpm-archlinux.yaml << EOF
+archlinux:
+  packager: $MAINTAINER
+EOF
+append_scripts_section extracted/nfpm-archlinux.yaml extracted/pacman-postinst.sh
+append_script_if_exists extracted/nfpm-archlinux.yaml postinstall extracted/pacman-postinst.sh
+append_script_if_exists extracted/nfpm-archlinux.yaml postremove extracted/pacman-postinst.sh
+build_nfpm_package extracted/nfpm-archlinux.yaml archlinux "$PACMAN_PKG"
+echo "  ✓ Created: $PACMAN_PKG"
 echo ""
 
-# --- Standalone Pacman ---
-echo "[1/3] Building standalone Pacman..."
-set_package_type "$BASE_PATH/resources" pacman
-write_nfpm_config extracted/nfpm-standalone-archlinux.yaml \
+# =============================================================================
+# 2. RPM (Fedora, RHEL, openSUSE, etc.) — named alma
+# =============================================================================
+echo "[2/3] Building RPM package (alma)..."
+set_package_type "$BASE_PATH" rpm
+write_nfpm_header extracted/nfpm-rpm.yaml \
     alma \
     "$PKG_ARCH" \
-    "$DESCRIPTION (standalone with bundled Electron)" \
-    extracted/data \
-    archlinux
-append_scripts_section extracted/nfpm-standalone-archlinux.yaml extracted/DEBIAN/postinst extracted/DEBIAN/prerm
-append_script_if_exists extracted/nfpm-standalone-archlinux.yaml postinstall extracted/DEBIAN/postinst
-append_script_if_exists extracted/nfpm-standalone-archlinux.yaml preremove extracted/DEBIAN/prerm
-build_nfpm_package extracted/nfpm-standalone-archlinux.yaml archlinux "$STANDALONE_PACMAN"
-echo "  ✓ Created: $STANDALONE_PACMAN"
+    "$DESCRIPTION" \
+    extracted/data
+append_yaml_list extracted/nfpm-rpm.yaml depends \
+    "gtk3" \
+    "webkit2gtk4.1"
+append_yaml_list extracted/nfpm-rpm.yaml suggests \
+    "bun" \
+    "uv" \
+    "rtk" \
+    "lark-cli"
+append_yaml_list extracted/nfpm-rpm.yaml conflicts \
+    "alma-system"
+append_yaml_list extracted/nfpm-rpm.yaml replaces \
+    "alma-system"
+cat >> extracted/nfpm-rpm.yaml << EOF
+rpm:
+  summary: $DESCRIPTION
+EOF
+append_scripts_section extracted/nfpm-rpm.yaml extracted/DEBIAN/postinst extracted/DEBIAN/postrm
+append_script_if_exists extracted/nfpm-rpm.yaml postinstall extracted/DEBIAN/postinst
+append_script_if_exists extracted/nfpm-rpm.yaml postremove extracted/DEBIAN/postrm
+build_nfpm_package extracted/nfpm-rpm.yaml rpm "$RPM_PKG"
+echo "  ✓ Created: $RPM_PKG"
 echo ""
 
 # =============================================================================
-# SYSTEM PACKAGES (use system Electron)
+# 3. DEB (Debian, Ubuntu, etc.) — named alma
 # =============================================================================
-
-echo "=== Building System Packages ==="
-echo ""
-
-# Prepare system package content
-rm -rf extracted/system-build
-mkdir -p extracted/system-build/usr/lib/alma
-mkdir -p extracted/system-build/usr/bin
-mkdir -p extracted/system-build/usr/share/applications
-mkdir -p extracted/system-build/usr/share/icons/hicolor
-
-# Copy only resources (no Electron binary)
-echo "Preparing system package content..."
-cp -r "$BASE_PATH/resources" extracted/system-build/usr/lib/alma/
-
-# Replace app-update.yml to point to this repository
-echo "Updating app-update.yml for system package..."
-cat > extracted/system-build/usr/lib/alma/resources/app-update.yml << 'EOF'
-provider: github
-owner: xchacha20-poly1305
-repo: alma-linux
-channel: system
-updaterCacheDirName: alma-updater
-EOF
-
-# Copy wrapper script and bake in the Electron major version used by launcher lookup.
-sed "s/@ELECTRON_MAJOR@/${ELECTRON_MAJOR}/g" \
-    metadata/alma-wrapper.sh > extracted/system-build/usr/bin/alma
-chmod +x extracted/system-build/usr/bin/alma
-
-# Copy desktop file and icons
-if [[ -d "extracted/data/usr/share/applications" ]]; then
-    cp -r extracted/data/usr/share/applications/* extracted/system-build/usr/share/applications/ 2>/dev/null || true
-fi
-if [[ -d "extracted/data/usr/share/icons" ]]; then
-    cp -r extracted/data/usr/share/icons/* extracted/system-build/usr/share/icons/ 2>/dev/null || true
-fi
-
-# Modify desktop file to use wrapper
-if [[ -f extracted/system-build/usr/share/applications/alma.desktop ]]; then
-    sed -i 's|Exec=.*|Exec=/usr/bin/alma %U|g' extracted/system-build/usr/share/applications/alma.desktop
-fi
-
-# Create system-specific postinst (simplified, no Electron binary handling)
-cat > extracted/system-postinst.sh << 'EOF'
-#!/bin/bash
-# System package postinstall - update desktop database and icon cache
-
-if command -v update-desktop-database &>/dev/null; then
-    update-desktop-database -q /usr/share/applications || true
-fi
-
-if command -v gtk-update-icon-cache &>/dev/null; then
-    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
-fi
-
-exit 0
-EOF
-chmod +x extracted/system-postinst.sh
-
-# Normalize timestamps after all system package content changes.
-normalize_timestamps extracted/system-build extracted/system-postinst.sh
-
-echo "  ✓ System package content ready"
-echo ""
-
-# --- System RPM ---
-echo "[2/3] Building system RPM..."
-set_package_type extracted/system-build/usr/lib/alma/resources rpm
-write_nfpm_config extracted/nfpm-system-rpm.yaml \
-    alma-system \
-    "$PKG_ARCH" \
-    "$DESCRIPTION (uses system Electron runtime)" \
-    extracted/system-build \
-    rpm \
-    "" \
+echo "[3/3] Building DEB package (alma)..."
+set_package_type "$BASE_PATH" deb
+write_nfpm_header extracted/nfpm-deb.yaml \
     alma \
-    "$DESCRIPTION (system Electron runtime)"
-append_scripts_section extracted/nfpm-system-rpm.yaml extracted/system-postinst.sh
-append_script_if_exists extracted/nfpm-system-rpm.yaml postinstall extracted/system-postinst.sh
-build_nfpm_package extracted/nfpm-system-rpm.yaml rpm "$SYSTEM_RPM"
-echo "  ✓ Created: $SYSTEM_RPM"
-echo ""
-
-# --- System Pacman ---
-echo "[3/3] Building system Pacman..."
-set_package_type extracted/system-build/usr/lib/alma/resources pacman
-write_nfpm_config extracted/nfpm-system-archlinux.yaml \
-    alma-system \
-    "$PKG_ARCH" \
-    "$DESCRIPTION (uses system Electron runtime)" \
-    extracted/system-build \
-    archlinux \
-    "electron${ELECTRON_MAJOR}>=1.0.0" \
-    alma
-append_scripts_section extracted/nfpm-system-archlinux.yaml extracted/system-postinst.sh
-append_script_if_exists extracted/nfpm-system-archlinux.yaml postinstall extracted/system-postinst.sh
-build_nfpm_package extracted/nfpm-system-archlinux.yaml archlinux "$SYSTEM_PACMAN"
-echo "  ✓ Created: $SYSTEM_PACMAN"
+    "$DEB_ARCH" \
+    "$DESCRIPTION" \
+    extracted/data
+append_yaml_list extracted/nfpm-deb.yaml depends \
+    "libgtk-3-0 | libgtk-3-0t64" \
+    "libwebkit2gtk-4.1-0"
+append_yaml_list extracted/nfpm-deb.yaml suggests \
+    "bun" \
+    "uv" \
+    "rtk" \
+    "lark-cli"
+append_yaml_list extracted/nfpm-deb.yaml conflicts \
+    "alma-system"
+append_yaml_list extracted/nfpm-deb.yaml replaces \
+    "alma-system"
+cat >> extracted/nfpm-deb.yaml << EOF
+deb:
+  compression: xz
+EOF
+append_scripts_section extracted/nfpm-deb.yaml extracted/DEBIAN/postinst extracted/DEBIAN/postrm
+append_script_if_exists extracted/nfpm-deb.yaml postinstall extracted/DEBIAN/postinst
+append_script_if_exists extracted/nfpm-deb.yaml postremove extracted/DEBIAN/postrm
+build_nfpm_package extracted/nfpm-deb.yaml deb "$DEB_PKG"
+echo "  ✓ Created: $DEB_PKG"
 echo ""
 
 # =============================================================================
 # Summary
 # =============================================================================
-
 echo "==================================="
 echo "Build complete!"
 echo "==================================="
 echo ""
-echo "Standalone packages (with Electron):"
-ls -lh dist/alma-$VERSION-*-$PKG_ARCH.pkg.tar.zst 2>/dev/null | awk '{print "  " $9, "(" $5 ")"}'
+ls -lh "$PACMAN_PKG" "$RPM_PKG" "$DEB_PKG" 2>/dev/null | awk '{print "  " $9, "(" $5 ")"}'
 echo ""
-echo "System packages (use system Electron $ELECTRON_MAJOR):"
-ls -lh dist/alma-system-$VERSION-*.$PKG_ARCH.rpm dist/alma-system-$VERSION-*-$PKG_ARCH.pkg.tar.zst 2>/dev/null | awk '{print "  " $9, "(" $5 ")"}'
-echo ""
-echo "Total packages: $(ls -1 dist/*.{rpm,pkg.tar.zst} 2>/dev/null | wc -l)"
-echo "Total blockmaps: $(ls -1 dist/*.blockmap 2>/dev/null | wc -l)"
+echo "Total packages in dist/: $(ls -1 dist/*.{rpm,pkg.tar.zst,deb} 2>/dev/null | wc -l)"
+echo "Total blockmaps in dist/: $(ls -1 dist/*.blockmap 2>/dev/null | wc -l)"
