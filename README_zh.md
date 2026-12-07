@@ -4,13 +4,18 @@
 
 ## 概览
 
-上游新版 `alma-native` 在 `/opt/alma/alma-server/resources/` 中内置了多个独立的第三方 CLI 工具。本仓库每 8 小时自动检查上游更新，将其重新打包为原生的 **Pacman**、**RPM** 和 **DEB** 包，并移除这些重复内置的二进制（解压体积减少约 166 MB）：
+上游新版 `alma-native` 在 `/opt/alma/alma-server/` 中内置了多个独立的第三方 CLI 工具以及大量冗余资产与调试符号。本仓库每 8 小时自动检查上游更新，将其重新打包为原生的 **Pacman**、**RPM**（`zstd`）和 **DEB**（`xz`）包，总计可减少约 **363 MB** 解压体积：
 
-- 移除的内置二进制（改为通过系统 `PATH` 查找）：
+- 移除的内置二进制（改为通过系统 `PATH` 查找，约 166 MB）：
   - `bun`（约 89 MB）
   - `uv`（约 38 MB）
   - `lark-cli`（约 25 MB）
   - `rtk`（约 14 MB）
+- 冗余资产清理、去重与符号裁剪（约 197 MB）：
+  - `resources/web/*.wasm`：移除未压缩的 `.wasm`，保留 `.wasm.gz`（约 124 MB；`server.mjs` 会直接以 `Content-Encoding: gzip` 向浏览器返回 `.wasm.gz`）
+  - `libonnxruntime.so.1`（约 21 MB）与 `resources/cli/tui.mjs`（约 3.5 MB）改为相对软链去重
+  - 移除构建期源码与非 Linux 资产（`@fugood/whisper.node` 的 C++ 源码、`jieba-wasm` 非 Node 目标、`node-pty` Windows ConPTY 与源码、`@types` 类型声明、macOS/Windows `AppIcons`，约 32 MB）
+  - 对内置 Node.js 运行时与未裁剪的原生插件执行 `strip --strip-unneeded`（约 17 MB）
 - 保留的内置运行时：
   - `alma-server/runtime/alma-server`（Node.js 运行时）予以保留，因为内置的 `better-sqlite3` 原生扩展强绑定其 Node ABI。
 

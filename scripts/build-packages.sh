@@ -345,6 +345,7 @@ append_yaml_list extracted/nfpm-rpm.yaml replaces \
 cat >> extracted/nfpm-rpm.yaml << EOF
 rpm:
   summary: $DESCRIPTION
+  compression: zstd
 EOF
 append_scripts_section extracted/nfpm-rpm.yaml extracted/DEBIAN/postinst extracted/DEBIAN/postrm
 append_script_if_exists extracted/nfpm-rpm.yaml postinstall extracted/DEBIAN/postinst

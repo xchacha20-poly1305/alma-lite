@@ -7,9 +7,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPLY_SCRIPT="$SCRIPT_DIR/apply-patches.sh"
 UNBUNDLE_PATCH="$SCRIPT_DIR/patches/001-unbundle-cli-tools.sh"
 FALLBACK_PATCH="$SCRIPT_DIR/patches/002-system-path-fallback.sh"
+SLIM_PATCH="$SCRIPT_DIR/patches/003-slim-bundled-assets.sh"
+STRIP_PATCH="$SCRIPT_DIR/patches/004-strip-binaries.sh"
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+
+# Build one tiny unstripped ELF shared object with binutils (as + ld) for strip tests.
+FIXTURE_ELF="$TMP_DIR/fixture.elf"
+printf '.globl alma_fixture\nalma_fixture:\n  nop\n' | as -o "$TMP_DIR/fixture.o" -
+ld -shared -o "$FIXTURE_ELF" "$TMP_DIR/fixture.o"
 
 make_sample_server_mjs() {
     local bin_var="${1:-e}"
@@ -31,15 +38,69 @@ make_fixture_app() {
     local dir="$1"
     shift || true
     mkdir -p "$dir/alma-server/lib" \
+        "$dir/alma-server/runtime" \
         "$dir/alma-server/resources/bun" \
         "$dir/alma-server/resources/uv" \
         "$dir/alma-server/resources/lark-cli" \
-        "$dir/alma-server/resources/rtk"
+        "$dir/alma-server/resources/rtk" \
+        "$dir/alma-server/resources/cli" \
+        "$dir/alma-server/resources/web" \
+        "$dir/alma-server/resources/AppIcons/AppIcon.iconset" \
+        "$dir/alma-server/resources/AppIcons/Assets.xcassets" \
+        "$dir/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64" \
+        "$dir/alma-server/lib/node_modules/@fugood/whisper.node/lib" \
+        "$dir/alma-server/lib/node_modules/@fugood/whisper.node/whisper.cpp" \
+        "$dir/alma-server/lib/node_modules/@fugood/whisper.node/src" \
+        "$dir/alma-server/lib/node_modules/@fugood/whisper.node/scripts" \
+        "$dir/alma-server/lib/node_modules/jieba-wasm/pkg/nodejs" \
+        "$dir/alma-server/lib/node_modules/jieba-wasm/pkg/deno" \
+        "$dir/alma-server/lib/node_modules/jieba-wasm/pkg/bundler" \
+        "$dir/alma-server/lib/node_modules/jieba-wasm/pkg/web" \
+        "$dir/alma-server/lib/node_modules/node-pty/build/Release" \
+        "$dir/alma-server/lib/node_modules/node-pty/lib" \
+        "$dir/alma-server/lib/node_modules/node-pty/third_party/conpty" \
+        "$dir/alma-server/lib/node_modules/node-pty/deps" \
+        "$dir/alma-server/lib/node_modules/node-pty/src" \
+        "$dir/alma-server/lib/node_modules/node-pty/node-addon-api" \
+        "$dir/alma-server/lib/node_modules/node-pty/scripts" \
+        "$dir/alma-server/lib/node_modules/node-pty/typings" \
+        "$dir/alma-server/lib/node_modules/@types/node" \
+        "$dir/alma-server/lib/node_modules/better-sqlite3/build/Release" \
+        "$dir/alma-server/lib/node_modules/sqlite-vec-linux-x64"
+
     printf 'bun' > "$dir/alma-server/resources/bun/bun"
     printf 'uv' > "$dir/alma-server/resources/uv/uv"
     printf 'lark' > "$dir/alma-server/resources/lark-cli/lark-cli"
     printf 'rtk' > "$dir/alma-server/resources/rtk/rtk"
     make_sample_server_mjs "$@" > "$dir/alma-server/lib/server.mjs"
+
+    # 003-slim-bundled-assets fixtures
+    printf '<!doctype html>\n' > "$dir/alma-server/resources/web/index.html"
+    printf 'wasm-bytes' > "$dir/alma-server/resources/web/alma.deadbeef.wasm"
+    printf 'wasm-gz-bytes' > "$dir/alma-server/resources/web/alma.deadbeef.wasm.gz"
+
+    printf 'onnx-so-bytes' > "$dir/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1.21.0"
+    cp "$dir/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1.21.0" \
+        "$dir/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1"
+
+    printf 'console.log("tui");\n' > "$dir/alma-server/lib/tui.mjs"
+    cp "$dir/alma-server/lib/tui.mjs" "$dir/alma-server/resources/cli/tui.mjs"
+
+    printf 'cmake' > "$dir/alma-server/lib/node_modules/@fugood/whisper.node/CMakeLists.txt"
+    printf 'gyp' > "$dir/alma-server/lib/node_modules/node-pty/binding.gyp"
+
+    printf 'png' > "$dir/alma-server/resources/AppIcons/alma.png"
+    printf 'icns' > "$dir/alma-server/resources/AppIcons/alma.icns"
+    printf 'icns' > "$dir/alma-server/resources/AppIcons/alma-alt1.icns"
+    printf 'ico' > "$dir/alma-server/resources/AppIcons/alma.ico"
+    printf 'ico' > "$dir/alma-server/resources/AppIcons/alma-alt1.ico"
+
+    # 004-strip-binaries fixtures (unstripped ELF binaries)
+    cp "$FIXTURE_ELF" "$dir/alma-server/runtime/alma-server"
+    cp "$FIXTURE_ELF" "$dir/alma-server/lib/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+    cp "$FIXTURE_ELF" "$dir/alma-server/lib/node_modules/node-pty/build/Release/pty.node"
+    cp "$FIXTURE_ELF" "$dir/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/onnxruntime_binding.node"
+    cp "$FIXTURE_ELF" "$dir/alma-server/lib/node_modules/sqlite-vec-linux-x64/vec0.so"
 }
 
 assert_fails() {
@@ -68,6 +129,33 @@ for rel in uv/uv lark-cli/lark-cli rtk/rtk; do
         exit 1
     fi
 done
+if [[ -e "$app1/alma-server/resources/web/alma.deadbeef.wasm" ]] || [[ ! -f "$app1/alma-server/resources/web/alma.deadbeef.wasm.gz" ]]; then
+    echo "FAIL: expected uncompressed web wasm removed while keeping .wasm.gz" >&2
+    exit 1
+fi
+if [[ "$(readlink "$app1/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1")" != "libonnxruntime.so.1.21.0" ]]; then
+    echo "FAIL: expected libonnxruntime.so.1 symlink" >&2
+    exit 1
+fi
+if [[ "$(readlink "$app1/alma-server/resources/cli/tui.mjs")" != "../../lib/tui.mjs" ]]; then
+    echo "FAIL: expected resources/cli/tui.mjs symlink" >&2
+    exit 1
+fi
+for removed in \
+    "alma-server/lib/node_modules/@fugood/whisper.node/whisper.cpp" \
+    "alma-server/lib/node_modules/jieba-wasm/pkg/web" \
+    "alma-server/lib/node_modules/node-pty/third_party" \
+    "alma-server/lib/node_modules/@types" \
+    "alma-server/resources/AppIcons/alma.icns"; do
+    if [[ -e "$app1/$removed" ]]; then
+        echo "FAIL: expected $removed to be removed" >&2
+        exit 1
+    fi
+done
+if readelf -SW "$app1/alma-server/runtime/alma-server" | grep -Eq '[[:space:]]\.(symtab|debug_info)[[:space:]]'; then
+    echo "FAIL: expected runtime/alma-server to be stripped" >&2
+    exit 1
+fi
 # Second run must skip cleanly
 "$APPLY_SCRIPT" "$app1" >/dev/null
 echo "  ✓ happy path and idempotence"
@@ -192,5 +280,37 @@ RTK_BEFORE='".cargo","bin"),"/usr/local/bin","/opt/homebrew/bin"]' \
 RTK_AFTER='".cargo","bin"),"/usr/local/bin","/usr/bin","/opt/homebrew/bin",...(process.env.PATH||"").split(":").filter(Boolean)]' \
 perl -0777 -i -pe 'BEGIN { $a = $ENV{RTK_BEFORE}; $b = $ENV{RTK_AFTER}; } s/\Q$a\E/$b/g' "$app6/alma-server/lib/server.mjs"
 assert_fails "partial server.mjs patch rejected" "$FALLBACK_PATCH" "$app6"
+
+# 8. 003-slim-bundled-assets strict failure cases
+app7="$TMP_DIR/app7"
+make_fixture_app "$app7"
+rm -f "$app7/alma-server/resources/web/alma.deadbeef.wasm.gz"
+assert_fails "missing .wasm.gz rejected" "$SLIM_PATCH" "$app7"
+
+app8="$TMP_DIR/app8"
+make_fixture_app "$app8"
+printf 'different-bytes' > "$app8/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1"
+assert_fails "onnxruntime SHA-256 mismatch rejected" "$SLIM_PATCH" "$app8"
+
+app9="$TMP_DIR/app9"
+make_fixture_app "$app9"
+printf 'different-tui' > "$app9/alma-server/resources/cli/tui.mjs"
+assert_fails "tui.mjs SHA-256 mismatch rejected" "$SLIM_PATCH" "$app9"
+
+app10="$TMP_DIR/app10"
+make_fixture_app "$app10"
+rm -rf "$app10/alma-server/lib/node_modules/jieba-wasm/pkg/web"
+assert_fails "partial slimming state rejected" "$SLIM_PATCH" "$app10"
+
+# 9. 004-strip-binaries strict failure cases
+app11="$TMP_DIR/app11"
+make_fixture_app "$app11"
+rm -f "$app11/alma-server/lib/node_modules/sqlite-vec-linux-x64/vec0.so"
+assert_fails "missing ELF strip target rejected" "$STRIP_PATCH" "$app11"
+
+app12="$TMP_DIR/app12"
+make_fixture_app "$app12"
+strip --strip-unneeded "$app12/alma-server/lib/node_modules/node-pty/build/Release/pty.node"
+assert_fails "partial ELF strip state rejected" "$STRIP_PATCH" "$app12"
 
 echo "All patch unit tests passed!"

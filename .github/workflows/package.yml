@@ -34,7 +34,7 @@ jobs:
         run: |
           echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
           sudo apt-get update
-          sudo apt-get install -y binutils tar xz-utils zstd wget curl libarchive-tools nfpm
+          sudo apt-get install -y binutils binutils-aarch64-linux-gnu tar xz-utils zstd wget curl libarchive-tools nfpm
           npm install --prefix "$RUNNER_TEMP/app-builder-bin" app-builder-bin@4.2.0
           APP_BUILDER_PATH=$(node -p "require('$RUNNER_TEMP/app-builder-bin/node_modules/app-builder-bin').appBuilderPath")
           chmod +x "$APP_BUILDER_PATH"
@@ -254,7 +254,7 @@ jobs:
 
           ## Packages (Alma Lite)
 
-          These packages repackage upstream \`alma-native\` without the bundled \`bun\`, \`uv\`, \`rtk\`, and \`lark-cli\` binaries (~166 MB smaller unpacked) so Alma uses your host system binaries instead. The bundled Node.js runtime is retained for \`better-sqlite3\` ABI compatibility.
+          These packages repackage upstream \`alma-native\` without the bundled \`bun\`, \`uv\`, \`rtk\`, and \`lark-cli\` binaries so Alma uses your host system binaries instead, and further slim redundant bundled assets (deduplicated \`libonnxruntime.so\` / \`tui.mjs\`, gzip-only web WASM, pruned build-time C++ sources / non-Linux assets, stripped Node.js runtime & native addons, and zstd-compressed RPMs) — ~363 MB smaller unpacked in total. The bundled Node.js runtime is retained for \`better-sqlite3\` ABI compatibility.
 
           ${ARCH_LINE}
 

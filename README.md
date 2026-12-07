@@ -4,13 +4,18 @@ Automated Linux repackaging for [Alma](https://alma.now) (`alma-native`) that re
 
 ## Overview
 
-Upstream Alma (`alma-native`) bundles several standalone third-party CLI tools inside `/opt/alma/alma-server/resources/`. This repository repackages upstream Linux releases every 8 hours into native **Pacman**, **RPM**, and **DEB** packages with those bundled binaries removed (~166 MB smaller unpacked):
+Upstream Alma (`alma-native`) bundles several standalone third-party CLI tools and redundant runtime/build assets inside `/opt/alma/alma-server/`. This repository repackages upstream Linux releases every 8 hours into native **Pacman**, **RPM** (`zstd`), and **DEB** (`xz`) packages (~363 MB smaller unpacked):
 
-- Removed bundled binaries (use host system `PATH` instead):
+- Removed bundled binaries (use host system `PATH` instead, ~166 MB):
   - `bun` (~89 MB)
   - `uv` (~38 MB)
   - `lark-cli` (~25 MB)
   - `rtk` (~14 MB)
+- Slimmed redundant bundled assets & symbols (~197 MB):
+  - `resources/web/*.wasm`: removes the uncompressed `.wasm` while keeping `.wasm.gz` (~124 MB; `server.mjs` serves `.wasm.gz` directly with `Content-Encoding: gzip` to browsers)
+  - Deduplicates `libonnxruntime.so.1` (~21 MB) and `resources/cli/tui.mjs` (~3.5 MB) via relative symlinks
+  - Removes build-time C++ sources and non-Linux assets (`@fugood/whisper.node` sources, `jieba-wasm` non-Node targets, `node-pty` Windows ConPTY/sources, `@types`, and macOS/Windows `AppIcons`, ~32 MB)
+  - Strips debug info and unneeded symbols from the bundled Node.js runtime and native addons (~17 MB)
 - Retained bundled runtime:
   - `alma-server/runtime/alma-server` (Node.js runtime) is intentionally kept because `better-sqlite3` is compiled against its Node ABI.
 
