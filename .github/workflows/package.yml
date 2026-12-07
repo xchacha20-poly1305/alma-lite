@@ -2,7 +2,8 @@ name: Package Alma Lite
 
 on:
   schedule:
-    - cron: '0 */8 * * *'
+    # Off-peak minute & hours (every 8h: 01:37, 09:37, 17:37 UTC) to avoid GitHub Actions :00 congestion/drops
+    - cron: '37 1,9,17 * * *'
   workflow_dispatch:
     inputs:
       release:
