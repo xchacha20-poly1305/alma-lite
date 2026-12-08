@@ -2,16 +2,14 @@
 set -euo pipefail
 
 # Slim redundant/non-Linux bundled assets from the extracted upstream Alma app:
-#   1. resources/web: remove uncompressed *.wasm when matching *.wasm.gz exists
-#      (server.mjs serves *.wasm.gz directly with Content-Encoding: gzip)
-#   2. onnxruntime-node: replace duplicate libonnxruntime.so.1 copy with a symlink
+#   1. onnxruntime-node: replace duplicate libonnxruntime.so.1 copy with a symlink
 #      to the versioned libonnxruntime.so.1.* (after verifying identical SHA-256)
-#   3. tui.mjs: replace duplicate resources/cli/tui.mjs with a symlink to ../../lib/tui.mjs
-#   4. @fugood/whisper.node: remove build-time C++ sources (whisper.cpp, src, CMakeLists.txt, scripts)
-#   5. jieba-wasm: remove non-Node targets (pkg/deno, pkg/bundler, pkg/web)
-#   6. node-pty: remove Windows ConPTY and build-time sources
-#   7. @types: remove runtime-unused TypeScript type definitions (@types/node, etc.)
-#   8. resources/AppIcons: remove macOS (.icns, .iconset, .xcassets) and Windows (.ico) icons
+#   2. tui.mjs: replace duplicate resources/cli/tui.mjs with a symlink to ../../lib/tui.mjs
+#   3. @fugood/whisper.node: remove build-time C++ sources (whisper.cpp, src, CMakeLists.txt, scripts)
+#   4. jieba-wasm: remove non-Node targets (pkg/deno, pkg/bundler, pkg/web)
+#   5. node-pty: remove Windows ConPTY and build-time sources
+#   6. @types: remove runtime-unused TypeScript type definitions (@types/node, etc.)
+#   7. resources/AppIcons: remove macOS (.icns, .iconset, .xcassets) and Windows (.ico) icons
 #
 # Strict mode: detects unpatched, already-patched, and partial/invalid states
 # across all items before mutating anything.
@@ -65,40 +63,7 @@ check_removal_group() {
     fi
 }
 
-# --- 1. resources/web/*.wasm (keep *.wasm.gz) ---
-WEB_DIR="$RESOURCES_DIR/web"
-WEB_WASM_TARGETS=()
-web_state="invalid"
-if [[ -f "$WEB_DIR/index.html" ]]; then
-    shopt -s nullglob
-    wasm_gz_files=("$WEB_DIR"/*.wasm.gz)
-    shopt -u nullglob
-    if [[ "${#wasm_gz_files[@]}" -gt 0 ]]; then
-        web_present=0
-        web_missing=0
-        for gz in "${wasm_gz_files[@]}"; do
-            raw="${gz%.gz}"
-            WEB_WASM_TARGETS+=("$raw")
-            if [[ -f "$raw" && ! -L "$raw" ]]; then
-                web_present=$((web_present + 1))
-            elif [[ ! -e "$raw" && ! -L "$raw" ]]; then
-                web_missing=$((web_missing + 1))
-            else
-                web_state="invalid"
-                break
-            fi
-        done
-        if [[ "$web_present" -eq "${#wasm_gz_files[@]}" ]]; then
-            web_state="unpatched"
-        elif [[ "$web_missing" -eq "${#wasm_gz_files[@]}" ]]; then
-            web_state="patched"
-        else
-            web_state="partial"
-        fi
-    fi
-fi
-
-# --- 2. onnxruntime-node libonnxruntime.so.1 dedup (arch-agnostic) ---
+# --- 1. onnxruntime-node libonnxruntime.so.1 dedup (arch-agnostic) ---
 ONNX_LINUX_DIR="$NODE_MODULES_DIR/onnxruntime-node/bin/napi-v3/linux"
 ONNX_ARCH_DIRS=()
 ONNX_VERSIONED_NAMES=()
@@ -145,7 +110,7 @@ if [[ -d "$ONNX_LINUX_DIR" ]]; then
     fi
 fi
 
-# --- 3. tui.mjs dedup ---
+# --- 2. tui.mjs dedup ---
 LIB_TUI="$LIB_DIR/tui.mjs"
 CLI_TUI="$RESOURCES_DIR/cli/tui.mjs"
 tui_state="invalid"
@@ -157,7 +122,7 @@ if [[ -f "$LIB_TUI" && ! -L "$LIB_TUI" ]]; then
     fi
 fi
 
-# --- 4. @fugood/whisper.node build-time C++ sources ---
+# --- 3. @fugood/whisper.node build-time C++ sources ---
 WHISPER_DIR="$NODE_MODULES_DIR/@fugood/whisper.node"
 WHISPER_REMOVE=(
     "$WHISPER_DIR/whisper.cpp"
@@ -167,7 +132,7 @@ WHISPER_REMOVE=(
 )
 whisper_state="$(check_removal_group "$WHISPER_DIR/lib" "${WHISPER_REMOVE[@]}")"
 
-# --- 5. jieba-wasm non-Node targets ---
+# --- 4. jieba-wasm non-Node targets ---
 JIEBA_PKG_DIR="$NODE_MODULES_DIR/jieba-wasm/pkg"
 JIEBA_REMOVE=(
     "$JIEBA_PKG_DIR/deno"
@@ -176,7 +141,7 @@ JIEBA_REMOVE=(
 )
 jieba_state="$(check_removal_group "$JIEBA_PKG_DIR/nodejs" "${JIEBA_REMOVE[@]}")"
 
-# --- 6. node-pty Windows ConPTY & build-time sources ---
+# --- 5. node-pty Windows ConPTY & build-time sources ---
 NODE_PTY_DIR="$NODE_MODULES_DIR/node-pty"
 NODE_PTY_REMOVE=(
     "$NODE_PTY_DIR/third_party"
@@ -193,7 +158,7 @@ else
     node_pty_state="missing_anchor"
 fi
 
-# --- 7. @types runtime-unused TypeScript definitions ---
+# --- 6. @types runtime-unused TypeScript definitions ---
 TYPES_DIR="$NODE_MODULES_DIR/@types"
 if [[ -d "$TYPES_DIR/node" ]]; then
     types_state="unpatched"
@@ -203,7 +168,7 @@ else
     types_state="partial"
 fi
 
-# --- 8. resources/AppIcons non-Linux icons ---
+# --- 7. resources/AppIcons non-Linux icons ---
 APP_ICONS_DIR="$RESOURCES_DIR/AppIcons"
 APP_ICONS_REMOVE=(
     "$APP_ICONS_DIR/alma.icns"
@@ -217,7 +182,6 @@ app_icons_state="$(check_removal_group "$APP_ICONS_DIR/alma.png" "${APP_ICONS_RE
 
 # --- Aggregate strict state validation ---
 ALL_STATES=(
-    "web_wasm=$web_state"
     "onnxruntime=$onnx_state"
     "tui=$tui_state"
     "whisper=$whisper_state"
@@ -248,11 +212,6 @@ if [[ "$unpatched_count" -ne "${#ALL_STATES[@]}" ]]; then
 fi
 
 # --- Apply mutations ---
-for raw in "${WEB_WASM_TARGETS[@]}"; do
-    rm -f "$raw"
-    echo "  ✓ Removed uncompressed web WASM (kept .gz): alma-server/resources/web/$(basename "$raw")"
-done
-
 for i in "${!ONNX_ARCH_DIRS[@]}"; do
     arch_dir="${ONNX_ARCH_DIRS[$i]}"
     ver_base="${ONNX_VERSIONED_NAMES[$i]}"

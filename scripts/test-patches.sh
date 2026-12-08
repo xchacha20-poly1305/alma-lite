@@ -75,10 +75,6 @@ make_fixture_app() {
     make_sample_server_mjs "$@" > "$dir/alma-server/lib/server.mjs"
 
     # 003-slim-bundled-assets fixtures
-    printf '<!doctype html>\n' > "$dir/alma-server/resources/web/index.html"
-    printf 'wasm-bytes' > "$dir/alma-server/resources/web/alma.deadbeef.wasm"
-    printf 'wasm-gz-bytes' > "$dir/alma-server/resources/web/alma.deadbeef.wasm.gz"
-
     printf 'onnx-so-bytes' > "$dir/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1.21.0"
     cp "$dir/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1.21.0" \
         "$dir/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1"
@@ -129,10 +125,6 @@ for rel in uv/uv lark-cli/lark-cli rtk/rtk; do
         exit 1
     fi
 done
-if [[ -e "$app1/alma-server/resources/web/alma.deadbeef.wasm" ]] || [[ ! -f "$app1/alma-server/resources/web/alma.deadbeef.wasm.gz" ]]; then
-    echo "FAIL: expected uncompressed web wasm removed while keeping .wasm.gz" >&2
-    exit 1
-fi
 if [[ "$(readlink "$app1/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1")" != "libonnxruntime.so.1.21.0" ]]; then
     echo "FAIL: expected libonnxruntime.so.1 symlink" >&2
     exit 1
@@ -282,11 +274,6 @@ perl -0777 -i -pe 'BEGIN { $a = $ENV{RTK_BEFORE}; $b = $ENV{RTK_AFTER}; } s/\Q$a
 assert_fails "partial server.mjs patch rejected" "$FALLBACK_PATCH" "$app6"
 
 # 8. 003-slim-bundled-assets strict failure cases
-app7="$TMP_DIR/app7"
-make_fixture_app "$app7"
-rm -f "$app7/alma-server/resources/web/alma.deadbeef.wasm.gz"
-assert_fails "missing .wasm.gz rejected" "$SLIM_PATCH" "$app7"
-
 app8="$TMP_DIR/app8"
 make_fixture_app "$app8"
 printf 'different-bytes' > "$app8/alma-server/lib/node_modules/onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1"
