@@ -6,13 +6,18 @@ on:
     - cron: '37 1,7,13,19 * * *'
   workflow_dispatch:
     inputs:
+      version:
+        description: 'Upstream yetone/alma version to build (e.g. 0.4.3056; leave empty for latest tag)'
+        type: string
+        default: ''
+        required: false
       release:
         description: 'Create GitHub Release'
         type: boolean
         default: true
         required: false
       force_rebuild:
-        description: 'Rebuild the current upstream version even if its tag exists (deletes the existing release and tag first)'
+        description: 'Rebuild the target version even if its tag exists (deletes the existing release and tag first)'
         type: boolean
         default: false
         required: false
@@ -21,67 +26,49 @@ permissions:
   contents: write
 
 jobs:
-  check-and-build:
+  check:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_date: ${{ steps.version.outputs.release_date }}
+      source_date_epoch: ${{ steps.version.outputs.source_date_epoch }}
+      skip: ${{ steps.check.outputs.skip }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
-      - name: Install dependencies
-        run: |
-          echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
-          sudo apt-get update
-          sudo apt-get install -y binutils binutils-aarch64-linux-gnu tar xz-utils zstd wget curl libarchive-tools nfpm
-          npm install --prefix "$RUNNER_TEMP/app-builder-bin" app-builder-bin@4.2.0
-          APP_BUILDER_PATH=$(node -p "require('$RUNNER_TEMP/app-builder-bin/node_modules/app-builder-bin').appBuilderPath")
-          chmod +x "$APP_BUILDER_PATH"
-          echo "APP_BUILDER_PATH=$APP_BUILDER_PATH" >> "$GITHUB_ENV"
-          nfpm --version
-
-      - name: Install yq
-        run: |
-          YQ_VERSION=v4.54.3
-          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64
-          sudo chmod +x /usr/local/bin/yq
-
-      - name: Test repository patches
-        run: |
-          chmod +x scripts/test-patches.sh scripts/patches/*.sh
-          ./scripts/test-patches.sh
-
-      - name: Fetch latest version info
+      - name: Resolve upstream version from yetone/alma
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          curl -fsSL https://updates.alma.now/latest-linux.yml -o latest-linux.yml
-
-          VERSION=$(yq .version latest-linux.yml)
-          RELEASE_DATE=$(yq .releaseDate latest-linux.yml)
-
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "release_date=$RELEASE_DATE" >> $GITHUB_OUTPUT
-
-          ARM64_AVAILABLE=false
-          if curl -fsSL https://updates.alma.now/latest-linux-arm64.yml -o latest-linux-arm64.yml; then
-            ARM64_VERSION=$(yq .version latest-linux-arm64.yml)
-            if [[ "$ARM64_VERSION" == "$VERSION" ]]; then
-              ARM64_AVAILABLE=true
-              echo "Found matching arm64 release: $ARM64_VERSION"
-            else
-              echo "::warning::arm64 manifest reports $ARM64_VERSION, amd64 reports $VERSION; skipping arm64 packages"
+          if [[ -n "$INPUT_VERSION" ]]; then
+            VERSION="${INPUT_VERSION#v}"
+            if ! git ls-remote --tags --refs https://github.com/yetone/alma.git "refs/tags/v${VERSION}" | grep -q .; then
+              echo "Error: tag v${VERSION} not found in yetone/alma" >&2
+              exit 1
             fi
           else
-            echo "::warning::latest-linux-arm64.yml not available upstream; skipping arm64 packages"
+            VERSION=$(git ls-remote --tags --refs https://github.com/yetone/alma.git 'refs/tags/v*' \
+              | awk -F'refs/tags/v' '{print $2}' \
+              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V \
+              | tail -n 1)
+            if [[ -z "$VERSION" ]]; then
+              echo "Error: failed to resolve latest v* tag from yetone/alma" >&2
+              exit 1
+            fi
           fi
-          echo "arm64_available=$ARM64_AVAILABLE" >> $GITHUB_OUTPUT
 
-          SOURCE_DATE_EPOCH=$(date -d "$RELEASE_DATE" +%s 2>/dev/null || date -j -f "%Y-%m-%dT%H:%M:%S" "${RELEASE_DATE%%.*}" +%s 2>/dev/null || echo "$(date +%s)")
-          echo "source_date_epoch=$SOURCE_DATE_EPOCH" >> $GITHUB_OUTPUT
+          RELEASE_DATE=$(gh api "repos/yetone/alma/commits/v${VERSION}" --jq '.commit.committer.date' 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)
+          SOURCE_DATE_EPOCH=$(date -d "$RELEASE_DATE" +%s 2>/dev/null || date -u +%s)
 
-          echo "Found Alma version: $VERSION (released $RELEASE_DATE)"
-          echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "release_date=$RELEASE_DATE" >> "$GITHUB_OUTPUT"
+          echo "source_date_epoch=$SOURCE_DATE_EPOCH" >> "$GITHUB_OUTPUT"
+          echo "Resolved upstream yetone/alma v$VERSION (committed $RELEASE_DATE, epoch $SOURCE_DATE_EPOCH)"
 
       - name: Check if version already built
         id: check
@@ -94,119 +81,153 @@ jobs:
             if [[ "${{ inputs.force_rebuild }}" == "true" ]]; then
               echo "Version v$VERSION already exists, force_rebuild requested: deleting release and tag"
               gh release delete "v$VERSION" --cleanup-tag --yes || git push --delete origin "v$VERSION" || true
-              git tag -d "v$VERSION" 2>/dev/null || true
-              echo "skip=false" >> $GITHUB_OUTPUT
+              echo "skip=false" >> "$GITHUB_OUTPUT"
             else
               echo "Version v$VERSION already exists, skipping build"
-              echo "skip=true" >> $GITHUB_OUTPUT
+              echo "skip=true" >> "$GITHUB_OUTPUT"
             fi
           else
-            echo "New version v$VERSION detected, proceeding with build"
-            echo "skip=false" >> $GITHUB_OUTPUT
+            echo "New version v$VERSION detected, proceeding with source build"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Download DEB package (amd64)
-        if: steps.check.outputs.skip != 'true'
+  build:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout alma-lite
+        uses: actions/checkout@v7
+
+      - name: Checkout upstream yetone/alma v${{ needs.check.outputs.version }}
+        uses: actions/checkout@v7
+        with:
+          repository: yetone/alma
+          ref: v${{ needs.check.outputs.version }}
+          path: upstream
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup pnpm and Node.js
+        uses: pnpm/setup@v3
+        with:
+          version: '12'
+          runtime: node@22
+          cache: true
+          cache-dependency-path: upstream/pnpm-lock.yaml
+          install: false
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: upstream/desktop-native/go.mod
+          cache-dependency-path: |
+            upstream/desktop-native/go.sum
+            upstream/server-go/go.sum
+
+      - name: Install system build & packaging tools
         run: |
-          DEB_URL=$(yq '.files[] | select(.url | test("amd64.deb")) | .url' latest-linux.yml)
-          EXPECTED_SHA512_B64=$(yq '.files[] | select(.url | test("amd64.deb")) | .sha512' latest-linux.yml)
+          echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
+          sudo apt-get update
+          sudo apt-get install -y binutils cmake g++ make python3 tar xz-utils zstd libarchive-tools nfpm
+          npm install --prefix "$RUNNER_TEMP/app-builder-bin" app-builder-bin@4.2.0
+          APP_BUILDER_PATH=$(node -p "require('$RUNNER_TEMP/app-builder-bin/node_modules/app-builder-bin').appBuilderPath")
+          chmod +x "$APP_BUILDER_PATH"
+          echo "APP_BUILDER_PATH=$APP_BUILDER_PATH" >> "$GITHUB_ENV"
+          nfpm --version
 
-          echo "Downloading: https://updates.alma.now/$DEB_URL"
-          wget -q --show-progress -O alma-amd64.deb "https://updates.alma.now/$DEB_URL"
-
-          echo "Verifying checksum..."
-          EXPECTED_SHA512_HEX=$(echo "$EXPECTED_SHA512_B64" | base64 -d | xxd -p -c 256)
-          echo "$EXPECTED_SHA512_HEX  alma-amd64.deb" | sha512sum -c -
-
-          echo "✓ amd64 DEB package downloaded and verified"
-
-      - name: Extract DEB package (amd64)
-        if: steps.check.outputs.skip != 'true'
+      - name: Verify source patches & unit tests
         run: |
-          chmod +x scripts/extract-deb.sh
-          ./scripts/extract-deb.sh alma-amd64.deb
+          chmod +x scripts/*.sh
+          ./scripts/test-source-patches.sh upstream
 
-      - name: Patch preflight (amd64)
-        if: steps.check.outputs.skip != 'true'
-        run: |
-          chmod +x scripts/apply-patches.sh scripts/patches/*.sh
-          ./scripts/apply-patches.sh "extracted/data/$(cat extracted/APP_PATH)"
-
-      - name: Build all packages (amd64)
-        if: steps.check.outputs.skip != 'true'
+      - name: Build Alma from source (${{ matrix.arch }})
         env:
-          SOURCE_DATE_EPOCH: ${{ steps.version.outputs.source_date_epoch }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          ALMA_VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          ./scripts/build-from-source.sh upstream "${{ matrix.arch }}"
+
+      - name: Build native Linux packages (${{ matrix.arch }})
+        env:
+          SOURCE_DATE_EPOCH: ${{ needs.check.outputs.source_date_epoch }}
           REPO_OWNER: ${{ github.repository_owner }}
           REPO_NAME: ${{ github.event.repository.name }}
         run: |
-          chmod +x scripts/build-packages.sh
-          ./scripts/build-packages.sh "${{ steps.version.outputs.version }}"
+          ./scripts/build-packages.sh "${{ needs.check.outputs.version }}"
 
-      - name: Download DEB package (arm64)
-        if: steps.check.outputs.skip != 'true' && steps.version.outputs.arm64_available == 'true'
+      - name: Upload per-arch packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: alma-lite-${{ matrix.arch }}-${{ needs.check.outputs.version }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/*.blockmap
+          retention-days: 5
+
+  release:
+    needs: [check, build]
+    if: needs.check.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout alma-lite
+        uses: actions/checkout@v7
+
+      - name: Download built packages
+        uses: actions/download-artifact@v7
+        with:
+          pattern: alma-lite-*-${{ needs.check.outputs.version }}
+          path: dist
+          merge-multiple: true
+
+      - name: Install yq
         run: |
-          DEB_URL=$(yq '.files[] | select(.url | test("arm64.deb")) | .url' latest-linux-arm64.yml)
-          EXPECTED_SHA512_B64=$(yq '.files[] | select(.url | test("arm64.deb")) | .sha512' latest-linux-arm64.yml)
-
-          echo "Downloading: https://updates.alma.now/$DEB_URL"
-          wget -q --show-progress -O alma-arm64.deb "https://updates.alma.now/$DEB_URL"
-
-          echo "Verifying checksum..."
-          EXPECTED_SHA512_HEX=$(echo "$EXPECTED_SHA512_B64" | base64 -d | xxd -p -c 256)
-          echo "$EXPECTED_SHA512_HEX  alma-arm64.deb" | sha512sum -c -
-
-          echo "✓ arm64 DEB package downloaded and verified"
-
-      - name: Extract DEB package (arm64)
-        if: steps.check.outputs.skip != 'true' && steps.version.outputs.arm64_available == 'true'
-        run: |
-          rm -f alma-amd64.deb
-          ./scripts/extract-deb.sh alma-arm64.deb
-
-      - name: Patch preflight (arm64)
-        if: steps.check.outputs.skip != 'true' && steps.version.outputs.arm64_available == 'true'
-        run: |
-          ./scripts/apply-patches.sh "extracted/data/$(cat extracted/APP_PATH)"
-
-      - name: Build all packages (arm64)
-        if: steps.check.outputs.skip != 'true' && steps.version.outputs.arm64_available == 'true'
-        env:
-          SOURCE_DATE_EPOCH: ${{ steps.version.outputs.source_date_epoch }}
-          REPO_OWNER: ${{ github.repository_owner }}
-          REPO_NAME: ${{ github.event.repository.name }}
-        run: |
-          ./scripts/build-packages.sh "${{ steps.version.outputs.version }}"
+          YQ_VERSION=v4.55.1
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
 
       - name: Extract release notes
-        if: steps.check.outputs.skip != 'true'
         id: notes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           chmod +x scripts/extract-release-notes.sh
-          NOTES=$(./scripts/extract-release-notes.sh "${{ steps.version.outputs.version }}" latest-linux.yml)
-          echo "notes<<__ALMA_NOTES_EOF__" >> $GITHUB_OUTPUT
-          echo "$NOTES" >> $GITHUB_OUTPUT
-          echo "__ALMA_NOTES_EOF__" >> $GITHUB_OUTPUT
+          curl -fsSL https://updates.alma.now/latest-linux.yml -o latest-linux.yml || true
+          NOTES=$(./scripts/extract-release-notes.sh "${{ needs.check.outputs.version }}" latest-linux.yml)
+          echo "notes<<__ALMA_NOTES_EOF__" >> "$GITHUB_OUTPUT"
+          echo "$NOTES" >> "$GITHUB_OUTPUT"
+          echo "__ALMA_NOTES_EOF__" >> "$GITHUB_OUTPUT"
 
       - name: Generate latest-linux manifests
-        if: steps.check.outputs.skip != 'true'
         env:
           NOTES: ${{ steps.notes.outputs.notes }}
         run: |
           chmod +x scripts/generate-latest-yml.sh
           ./scripts/generate-latest-yml.sh \
-            "${{ steps.version.outputs.version }}" \
-            "${{ steps.version.outputs.release_date }}" \
+            "${{ needs.check.outputs.version }}" \
+            "${{ needs.check.outputs.release_date }}" \
             "${{ github.repository_owner }}" \
             "${{ github.event.repository.name }}" \
             "$NOTES"
 
-      - name: Upload artifacts
-        if: steps.check.outputs.skip != 'true'
+      - name: Upload combined release artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: alma-lite-packages-${{ steps.version.outputs.version }}
+          name: alma-lite-packages-${{ needs.check.outputs.version }}
           path: |
             dist/*.deb
             dist/*.rpm
@@ -216,27 +237,12 @@ jobs:
           retention-days: 5
 
       - name: Create GitHub Release
-        if: steps.check.outputs.skip != 'true' && (github.event_name == 'schedule' || inputs.release)
+        if: github.event_name == 'schedule' || inputs.release
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ steps.notes.outputs.notes }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          ARM64_AVAILABLE="${{ steps.version.outputs.arm64_available }}"
-
-          if [[ "$ARM64_AVAILABLE" == "true" ]]; then
-            ARCH_LINE="Packages are published for **x86_64** (\`amd64\`) and **aarch64** (\`arm64\`). Pick the file matching your CPU architecture; auto-update selects the right manifest automatically."
-            ARM64_PKGS="
-          - \`alma-desktop-${VERSION}-1-aarch64.pkg.tar.zst\` - For Arch Linux ARM (aarch64)
-          - \`alma-${VERSION}-linux-aarch64.rpm\` - For Fedora / RHEL / openSUSE (aarch64)
-          - \`alma-${VERSION}-linux-arm64.deb\` - For Debian / Ubuntu (arm64)"
-            MANIFEST_ARM64="
-          - \`latest-linux-arm64.yml\` - Update manifest for arm64 / aarch64 installs"
-          else
-            ARCH_LINE="Upstream did not publish an arm64 build for this version, so only **x86_64** (\`amd64\`) packages are included."
-            ARM64_PKGS=""
-            MANIFEST_ARM64=""
-          fi
+          VERSION="${{ needs.check.outputs.version }}"
 
           cat > release-notes.md << EOF
           $NOTES
@@ -245,14 +251,22 @@ jobs:
 
           ## Packages (Alma Lite)
 
-          These packages repackage upstream \`alma-native\` without the bundled \`bun\`, \`uv\`, \`rtk\`, and \`lark-cli\` binaries so Alma uses your host system binaries instead, and further slim redundant bundled assets (deduplicated \`libonnxruntime.so\` / \`tui.mjs\`, gzip-only web WASM, pruned build-time C++ sources / non-Linux assets, stripped Node.js runtime & native addons, and zstd-compressed RPMs) — ~363 MB smaller unpacked in total. The bundled Node.js runtime is retained for \`better-sqlite3\` ABI compatibility.
+          Built directly from open-source [yetone/alma](https://github.com/yetone/alma) (MIT) with source-level patches:
 
-          ${ARCH_LINE}
+          - **Unbundled CLI tools** (\`-vendor none\`): omits bundled \`bun\`, \`uv\`, \`rtk\`, and \`lark-cli\` so Alma resolves your host system tools via \`PATH\` (in both the Node.js and Go servers), with a clean host-delegating \`~/.local/bin/alma\` CLI wrapper
+          - **Linux in-app auto-update**: enabled across **DEB**, **RPM**, and **Pacman** (\`alma-desktop\`) installs pointing to this repository's GitHub Releases
+          - **Slimmed & stripped**: deduplicates \`libonnxruntime.so.1\` / \`tui.mjs\`, prunes build-time C++ sources & non-Linux assets in \`almapack\`, strips debug symbols from the bundled Node.js runtime & native addons, builds AVX2 \`whisper.node\` on x86_64, and compresses RPMs with \`zstd\` and DEBs with \`xz\`
+          - **Retained bundled Node.js runtime**: kept for \`better-sqlite3\` / native addon ABI compatibility
+
+          Packages are built natively for **x86_64** (\`amd64\`) and **aarch64** (\`arm64\`). Pick the file matching your CPU architecture; auto-update selects the right manifest automatically.
 
           ### Downloads
           - \`alma-desktop-${VERSION}-1-x86_64.pkg.tar.zst\` - For Arch Linux, Manjaro (x86_64)
           - \`alma-${VERSION}-linux-x86_64.rpm\` - For Fedora / RHEL / openSUSE (x86_64)
-          - \`alma-${VERSION}-linux-amd64.deb\` - For Debian / Ubuntu (amd64)${ARM64_PKGS}
+          - \`alma-${VERSION}-linux-amd64.deb\` - For Debian / Ubuntu (amd64)
+          - \`alma-desktop-${VERSION}-1-aarch64.pkg.tar.zst\` - For Arch Linux ARM (aarch64)
+          - \`alma-${VERSION}-linux-aarch64.rpm\` - For Fedora / RHEL / openSUSE (aarch64)
+          - \`alma-${VERSION}-linux-arm64.deb\` - For Debian / Ubuntu (arm64)
 
           ### Optional System Tools
           Install the tools you need from your distribution or upstream installers (must be on \`PATH\`):
@@ -262,7 +276,8 @@ jobs:
           - \`lark-cli\` - Feishu/Lark integration CLI
 
           ### Auto-Update Metadata
-          - \`latest-linux.yml\` - Update manifest pointing to this repository${MANIFEST_ARM64}
+          - \`latest-linux.yml\` - Update manifest for x86_64 / amd64 installs
+          - \`latest-linux-arm64.yml\` - Update manifest for arm64 / aarch64 installs
           - \`*.blockmap\` - Differential update metadata for each published package file
 
           For installation instructions, see the [README](https://github.com/${{ github.repository }}).
@@ -286,23 +301,22 @@ jobs:
           ./scripts/prune-old-release-assets.sh 50 "${{ github.repository }}"
 
       - name: Summary
-        if: steps.check.outputs.skip != 'true'
         run: |
-          echo "## Build Summary" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Version:** ${{ steps.version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
-          echo "**arm64 packages:** ${{ steps.version.outputs.arm64_available }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Release Date:** ${{ steps.version.outputs.release_date }}" >> $GITHUB_STEP_SUMMARY
-          echo "**Released:** ${{ github.event_name == 'schedule' || inputs.release }}" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Generated Packages" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Package | Size |" >> $GITHUB_STEP_SUMMARY
-          echo "|---------|------|" >> $GITHUB_STEP_SUMMARY
-          ls -lh dist/*.{deb,rpm,pkg.tar.zst} 2>/dev/null | awk '{printf "| %s | %s |\n", $9, $5}' >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "### Generated Blockmaps" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Blockmap | Size |" >> $GITHUB_STEP_SUMMARY
-          echo "|----------|------|" >> $GITHUB_STEP_SUMMARY
-          ls -lh dist/*.blockmap 2>/dev/null | awk '{printf "| %s | %s |\n", $9, $5}' >> $GITHUB_STEP_SUMMARY
+          echo "## Build Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Version:** ${{ needs.check.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Source:** https://github.com/yetone/alma/tree/v${{ needs.check.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Release Date:** ${{ needs.check.outputs.release_date }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Released:** ${{ github.event_name == 'schedule' || inputs.release }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Generated Packages" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Package | Size |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---------|------|" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh dist/*.{deb,rpm,pkg.tar.zst} 2>/dev/null | awk '{printf "| %s | %s |\n", $9, $5}' >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Generated Blockmaps" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Blockmap | Size |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|----------|------|" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh dist/*.blockmap 2>/dev/null | awk '{printf "| %s | %s |\n", $9, $5}' >> "$GITHUB_STEP_SUMMARY"

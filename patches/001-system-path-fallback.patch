@@ -1,0 +1,276 @@
+diff --git a/electron/bunPath.ts b/electron/bunPath.ts
+index cfcf2a7..02c8a52 100644
+--- a/electron/bunPath.ts
++++ b/electron/bunPath.ts
+@@ -54,5 +54,18 @@ export function resolveBunPath(): string | null {
+         }
+     }
+ 
++    // 3. System-installed Bun (PATH and standard install directories)
++    const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
++    const home = os.homedir();
++    const systemDirs = isWin
++        ? [...pathDirs, path.join(home, '.bun', 'bin')]
++        : [...pathDirs, path.join(home, '.bun', 'bin'), path.join(home, '.local', 'bin'), '/usr/local/bin', '/usr/bin'];
++    for (const dir of systemDirs) {
++        const candidate = path.join(dir, bunFilename);
++        if (fs.existsSync(candidate)) {
++            return candidate;
++        }
++    }
++
+     return null;
+ }
+diff --git a/electron/tools/rtkBridge.ts b/electron/tools/rtkBridge.ts
+index 8c75a63..5a71574 100644
+--- a/electron/tools/rtkBridge.ts
++++ b/electron/tools/rtkBridge.ts
+@@ -73,10 +73,11 @@ function getRtkBinaryDir(): string | null {
+         return resolvedRtkPath;
+     }
+ 
+-    // 3. System-installed RTK (e.g. via brew/cargo)
++    // 3. System-installed RTK (e.g. via distro package, brew, or cargo)
++    const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+     const systemDirs = isWin
+-        ? [path.join(os.homedir(), '.cargo', 'bin')]
+-        : [path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.cargo', 'bin'), '/usr/local/bin', '/opt/homebrew/bin'];
++        ? [path.join(os.homedir(), '.cargo', 'bin'), ...pathDirs]
++        : [path.join(os.homedir(), '.local', 'bin'), path.join(os.homedir(), '.cargo', 'bin'), '/usr/local/bin', '/usr/bin', '/opt/homebrew/bin', ...pathDirs];
+ 
+     for (const dir of systemDirs) {
+         if (existsSync(path.join(dir, binaryName))) {
+diff --git a/electron/tools/shellManager.ts b/electron/tools/shellManager.ts
+index 0493f07..19efc72 100644
+--- a/electron/tools/shellManager.ts
++++ b/electron/tools/shellManager.ts
+@@ -12,6 +12,7 @@ import { notifyBackgroundTaskComplete } from '../services/backgroundTaskResume';
+ import { secretsService } from '../services/secretsService';
+ import { bindRunningCli, runningCliWrappers } from './runningCli';
+ import { registerForegroundPromoter } from './foregroundTaskPromotion';
++import { resolveBunPath } from '../bunPath';
+ 
+ let runningCliDirectory: string | null | undefined;
+ export function getRunningCliDirectory(): string | null {
+@@ -21,13 +22,16 @@ export function getRunningCliDirectory(): string | null {
+     const resources = process.resourcesPath;
+     const bundledSource = resources ? path.join(resources, 'cli', 'alma') : '';
+     const bundledRuntime = resources ? path.join(resources, 'bun', process.platform === 'win32' ? 'bun.exe' : 'bun') : '';
+-    const packaged = Boolean(bundledSource && bundledRuntime && fs.existsSync(bundledSource) && fs.existsSync(bundledRuntime));
+-    const source = packaged ? bundledSource : devSource;
++    const hasBundledSource = Boolean(bundledSource && fs.existsSync(bundledSource));
++    const hasBundledRuntime = Boolean(bundledRuntime && fs.existsSync(bundledRuntime));
++    const hostBun = hasBundledSource && !hasBundledRuntime ? resolveBunPath() : null;
++    const runtime = hasBundledRuntime ? bundledRuntime : hostBun || process.execPath;
++    const source = hasBundledSource ? bundledSource : devSource;
+     if (!fs.existsSync(source)) return null;
+     try {
+         const directory = path.join(almaScratchDir(), `cli-${process.pid}`);
+         fs.mkdirSync(directory, { recursive: true });
+-        const wrappers = runningCliWrappers(packaged ? bundledRuntime : process.execPath, source, !packaged);
++        const wrappers = runningCliWrappers(runtime, source, !hasBundledRuntime && !hostBun);
+         fs.writeFileSync(path.join(directory, 'alma'), wrappers.posix, { mode: 0o700 });
+         if (process.platform === 'win32') fs.writeFileSync(path.join(directory, 'alma.cmd'), wrappers.windows);
+         runningCliDirectory = directory;
+diff --git a/server-go/internal/server/g22_bun.go b/server-go/internal/server/g22_bun.go
+index fc4c417..fda0324 100644
+--- a/server-go/internal/server/g22_bun.go
++++ b/server-go/internal/server/g22_bun.go
+@@ -37,9 +37,19 @@ func nodePlatformArch() string {
+ 	return plat + "-" + arch
+ }
+ 
++// bunSystemFallbackDirs are standard system directories checked after PATH
++// when no bundled bun binary is present. Overridden in unit tests.
++var bunSystemFallbackDirs = func() []string {
++	if runtime.GOOS == "windows" {
++		return nil
++	}
++	return []string{"/usr/local/bin", "/usr/bin"}
++}
++
+ // resolveBunPath is electron/bunPath.ts: "" where Bun does not run (macOS
+ // before 13, Darwin 22), the contract runs' ALMA_TEST_BUN_PATH, the
+-// bundled resources/bun/bun, then the dev vendor folders under the app path.
++// bundled resources/bun/bun, the dev vendor folders under the app path,
++// then system PATH and standard install directories.
+ func resolveBunPath(resources, appPath, testPath string, darwin int) string {
+ 	if runtime.GOOS == "darwin" && darwin > 0 && darwin < 22 {
+ 		return ""
+@@ -66,5 +76,21 @@ func resolveBunPath(resources, appPath, testPath string, darwin int) string {
+ 			return c
+ 		}
+ 	}
++	sysDirs := filepath.SplitList(os.Getenv("PATH"))
++	if home := os.Getenv("HOME"); home != "" {
++		sysDirs = append(sysDirs, filepath.Join(home, ".bun", "bin"))
++		if runtime.GOOS != "windows" {
++			sysDirs = append(sysDirs, filepath.Join(home, ".local", "bin"))
++		}
++	}
++	sysDirs = append(sysDirs, bunSystemFallbackDirs()...)
++	for _, d := range sysDirs {
++		if d == "" {
++			continue
++		}
++		if c := filepath.Join(d, name); exists(c) {
++			return c
++		}
++	}
+ 	return ""
+ }
+diff --git a/server-go/internal/server/g22_bun_test.go b/server-go/internal/server/g22_bun_test.go
+index 4234628..096b480 100644
+--- a/server-go/internal/server/g22_bun_test.go
++++ b/server-go/internal/server/g22_bun_test.go
+@@ -9,6 +9,11 @@ import (
+ 
+ func TestG22ResolveBunPath(t *testing.T) {
+ 	dir := t.TempDir()
++	t.Setenv("PATH", "")
++	t.Setenv("HOME", dir)
++	oldSys := bunSystemFallbackDirs
++	bunSystemFallbackDirs = func() []string { return nil }
++	t.Cleanup(func() { bunSystemFallbackDirs = oldSys })
+ 	touch := func(p string) string {
+ 		t.Helper()
+ 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+@@ -59,3 +64,28 @@ func TestG22ResolveBunPath(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestG22ResolveBunPathSystemFallback(t *testing.T) {
++	dir := t.TempDir()
++	binDir := filepath.Join(dir, "sysbin")
++	name := "bun"
++	if runtime.GOOS == "windows" {
++		name = "bun.exe"
++	}
++	sysBun := filepath.Join(binDir, name)
++	if err := os.MkdirAll(binDir, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(sysBun, nil, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", binDir)
++	t.Setenv("HOME", dir)
++	oldSys := bunSystemFallbackDirs
++	bunSystemFallbackDirs = func() []string { return nil }
++	t.Cleanup(func() { bunSystemFallbackDirs = oldSys })
++
++	if got := resolveBunPath(filepath.Join(dir, "empty-res"), filepath.Join(dir, "empty-app"), "", 0); got != sysBun {
++		t.Fatalf("system PATH fallback: got %q, want %q", got, sysBun)
++	}
++}
+diff --git a/server-go/internal/server/g28_bash.go b/server-go/internal/server/g28_bash.go
+index 85fa72a..9a3546c 100644
+--- a/server-go/internal/server/g28_bash.go
++++ b/server-go/internal/server/g28_bash.go
+@@ -155,25 +155,36 @@ func (s *Server) bashCliDir(resources, dirname, scratch string) string {
+ 		bundledSource = filepath.Join(resources, "cli", "alma")
+ 		bundledRuntime = filepath.Join(resources, "bun", bunExeName())
+ 	}
+-	packaged := bundledSource != "" && fileExists(bundledSource) && fileExists(bundledRuntime)
+-	source, rt := devSource, bundledRuntime
+-	if !packaged {
+-		source = devSource
+-		p, err := exec.LookPath(s.nodeBin)
+-		if err != nil {
+-			return ""
+-		}
+-		if p, err = filepath.Abs(p); err != nil {
+-			return ""
+-		}
+-		if runtime.GOOS != "windows" { // process.execPath is the real path (GetModuleFileName's on win32)
+-			if p, err = filepath.EvalSymlinks(p); err != nil {
++	hasBundledSource := bundledSource != "" && fileExists(bundledSource)
++	hasBundledRuntime := bundledRuntime != "" && fileExists(bundledRuntime)
++	var hostBun string
++	if hasBundledSource && !hasBundledRuntime {
++		hostBun = resolveBunPath(resources, "", os.Getenv("ALMA_TEST_BUN_PATH"), darwinMajor())
++	}
++	source := devSource
++	if hasBundledSource {
++		source = bundledSource
++	}
++	rt := bundledRuntime
++	useNode := !hasBundledRuntime && hostBun == ""
++	if !hasBundledRuntime {
++		if hostBun != "" {
++			rt = hostBun
++		} else {
++			p, err := exec.LookPath(s.nodeBin)
++			if err != nil {
+ 				return ""
+ 			}
++			if p, err = filepath.Abs(p); err != nil {
++				return ""
++			}
++			if runtime.GOOS != "windows" { // process.execPath is the real path (GetModuleFileName's on win32)
++				if p, err = filepath.EvalSymlinks(p); err != nil {
++					return ""
++				}
++			}
++			rt = p
+ 		}
+-		rt = p
+-	} else {
+-		source = bundledSource
+ 	}
+ 	if !fileExists(source) {
+ 		return ""
+@@ -194,14 +205,14 @@ func (s *Server) bashCliDir(resources, dirname, scratch string) string {
+ 		log.Printf("[Shell] Could not bind running Alma CLI: %v", err)
+ 		return ""
+ 	}
+-	if err := os.WriteFile(file, []byte(runningCliWrapper(rt, source, !packaged)), 0o700); err != nil {
++	if err := os.WriteFile(file, []byte(runningCliWrapper(rt, source, useNode)), 0o700); err != nil {
+ 		log.Printf("[Shell] Could not bind running Alma CLI: %v", err)
+ 		return ""
+ 	}
+ 	_ = os.Chmod(file, 0o700) // writeFileSync's mode applies to a new file only; ours is ours
+ 	// G293: on win32 also the wrapper cmd.exe and PowerShell find.
+ 	if cmdFile != "" {
+-		if err := os.WriteFile(cmdFile, []byte(runningCliWrapperCmd(rt, source, !packaged)), 0o666); err != nil {
++		if err := os.WriteFile(cmdFile, []byte(runningCliWrapperCmd(rt, source, useNode)), 0o666); err != nil {
+ 			log.Printf("[Shell] Could not bind running Alma CLI: %v", err)
+ 			return ""
+ 		}
+@@ -418,8 +429,10 @@ func rtkBinaryDir(home, resources, dirname string) string {
+ 	if d := filepath.Join(dirname, "..", "..", "vendor", "rtk", runtime.GOOS+"-"+arch); fileExists(filepath.Join(d, "rtk")) {
+ 		return d
+ 	}
+-	for _, d := range []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".cargo", "bin"), "/usr/local/bin", "/opt/homebrew/bin"} {
+-		if fileExists(filepath.Join(d, "rtk")) {
++	dirs := []string{filepath.Join(home, ".local", "bin"), filepath.Join(home, ".cargo", "bin"), "/usr/local/bin", "/usr/bin", "/opt/homebrew/bin"}
++	dirs = append(dirs, filepath.SplitList(os.Getenv("PATH"))...)
++	for _, d := range dirs {
++		if d != "" && fileExists(filepath.Join(d, "rtk")) {
+ 			return d
+ 		}
+ 	}
+diff --git a/server-go/internal/server/g28_bash_test.go b/server-go/internal/server/g28_bash_test.go
+index f6f4946..e0dc4ff 100644
+--- a/server-go/internal/server/g28_bash_test.go
++++ b/server-go/internal/server/g28_bash_test.go
+@@ -64,3 +64,18 @@ func TestG28NvmDir(t *testing.T) {
+ 		t.Fatalf("nvm dir %q", dirs[4])
+ 	}
+ }
++
++func TestG28RtkBinaryDirPathFallback(t *testing.T) {
++	dir := t.TempDir()
++	rtkDir := filepath.Join(dir, "custom-bin")
++	if err := os.MkdirAll(rtkDir, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(rtkDir, "rtk"), nil, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	t.Setenv("PATH", rtkDir)
++	if got := rtkBinaryDir(dir, filepath.Join(dir, "res"), filepath.Join(dir, "app", "lib")); got != rtkDir {
++		t.Fatalf("rtkBinaryDir PATH fallback: got %q, want %q", got, rtkDir)
++	}
++}

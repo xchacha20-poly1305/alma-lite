@@ -1,13 +1,15 @@
-# Downloaded files
+# Downloaded / generated metadata
 *.deb
 *.AppImage
-latest-linux.yml
+latest-linux*.yml
 
-# Extracted content
+# Extracted content & upstream source checkouts
 extracted/
+upstream/
 
 # Build artifacts
 dist/
+build/
 
 # Temporary files
 *.tmp

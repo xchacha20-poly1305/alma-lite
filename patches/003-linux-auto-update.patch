@@ -1,0 +1,199 @@
+diff --git a/desktop-native/internal/nupdate/k2_kinds.go b/desktop-native/internal/nupdate/k2_kinds.go
+index b4b29b4..2d43a0d 100644
+--- a/desktop-native/internal/nupdate/k2_kinds.go
++++ b/desktop-native/internal/nupdate/k2_kinds.go
+@@ -72,6 +72,8 @@ func k2ArtifactExt(c *Config) string {
+ 		return "AppImage"
+ 	case X4KindDeb, X4KindRPM:
+ 		return c.K2Kind
++	case X4KindPacman:
++		return "pkg.tar.zst"
+ 	}
+ 	return "zip"
+ }
+diff --git a/desktop-native/internal/nupdate/x4_pkg.go b/desktop-native/internal/nupdate/x4_pkg.go
+index 4b810df..caf4069 100644
+--- a/desktop-native/internal/nupdate/x4_pkg.go
++++ b/desktop-native/internal/nupdate/x4_pkg.go
+@@ -22,24 +22,27 @@ import (
+ // the first of gksudo, kdesudo, pkexec and beesu; a helper does that once
+ // the app has quit, then relaunches it when asked to.
+ const (
+-	X4KindDeb = "deb"
+-	X4KindRPM = "rpm"
++	X4KindDeb    = "deb"
++	X4KindRPM    = "rpm"
++	X4KindPacman = "pacman"
+ )
+ 
+ // X4PackageTypeFile is the file next to the executable naming the package
+ // that installed it.
+ const X4PackageTypeFile = "package-type"
+ 
+-func x4IsPackage(kind string) bool { return kind == X4KindDeb || kind == X4KindRPM }
++func x4IsPackage(kind string) bool {
++	return kind == X4KindDeb || kind == X4KindRPM || kind == X4KindPacman
++}
+ 
+-// x4DetectPackage sets c.K2Kind for an app a .deb or .rpm installed.
++// x4DetectPackage sets c.K2Kind for an app a .deb, .rpm, or pacman package installed.
+ func x4DetectPackage(c *Config) {
+ 	b, err := os.ReadFile(filepath.Join(c.Target, X4PackageTypeFile))
+ 	if err != nil {
+ 		return
+ 	}
+ 	switch kind := strings.TrimSpace(string(b)); kind {
+-	case X4KindDeb, X4KindRPM:
++	case X4KindDeb, X4KindRPM, X4KindPacman:
+ 		c.K2Kind = kind
+ 	}
+ }
+@@ -105,6 +108,11 @@ func X4InstallCommand(kind, pkg string) (string, error) {
+ 			}
+ 		}
+ 		return "", errors.New("no usable package manager found for the RPM update (looked for dnf, yum, zypper, rpm). Install the downloaded package manually")
++	case X4KindPacman:
++		if p := x4LookPath("pacman"); p != "" {
++			return x4ShellQuote(p) + " -U --noconfirm " + q, nil
++		}
++		return "", errors.New("no pacman found for the Arch Linux package update. Install the downloaded package manually")
+ 	}
+ 	return "", fmt.Errorf("nupdate: %q is not a package kind", kind)
+ }
+@@ -144,6 +152,12 @@ func x4CheckPackage(kind, path string) error {
+ 		if bytes.Equal(head[:4], []byte{0xed, 0xab, 0xee, 0xdb}) {
+ 			return nil
+ 		}
++	case X4KindPacman:
++		if bytes.Equal(head[:4], []byte{0x28, 0xb5, 0x2f, 0xfd}) ||
++			bytes.Equal(head[:6], []byte{0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00}) ||
++			bytes.Equal(head[:2], []byte{0x1f, 0x8b}) {
++			return nil
++		}
+ 	}
+ 	return fmt.Errorf("nupdate: the update is not a %s package", kind)
+ }
+@@ -177,7 +191,7 @@ func (up *Update) x4Install(ctx context.Context, progress func(done, total int64
+ 			os.RemoveAll(work)
+ 		}
+ 	}()
+-	pkg := filepath.Join(work, "alma-"+up.Version+"."+up.k2Kind)
++	pkg := filepath.Join(work, "alma-"+up.Version+"."+k2ArtifactExt(&Config{K2Kind: up.k2Kind}))
+ 	if err := u.download(ctx, up, pkg, progress); err != nil {
+ 		return err
+ 	}
+diff --git a/desktop-native/internal/nupdate/x4_pkg_test.go b/desktop-native/internal/nupdate/x4_pkg_test.go
+index 8bea2ec..07ce1d7 100644
+--- a/desktop-native/internal/nupdate/x4_pkg_test.go
++++ b/desktop-native/internal/nupdate/x4_pkg_test.go
+@@ -180,3 +180,82 @@ func TestX4PackageInstall(t *testing.T) {
+ 		}
+ 	}
+ }
++
++func TestX4PacmanSupport(t *testing.T) {
++	if runtime.GOOS == "windows" {
++		t.Skip("Linux packages")
++	}
++	t.Setenv("ALMA_UPDATE_KIND", "")
++	t.Setenv("APPIMAGE", "")
++
++	tools := x4FakeTools(t, "pkexec", "pacman")
++	cmd, err := X4InstallCommand(X4KindPacman, "/x/alma-desktop-1.1.0-1-x86_64.pkg.tar.zst")
++	if err != nil || cmd != "'"+filepath.Join(tools, "pacman")+"' -U --noconfirm '/x/alma-desktop-1.1.0-1-x86_64.pkg.tar.zst'" {
++		t.Fatalf("pacman cmd: %q %v", cmd, err)
++	}
++	if !x4PackageEnabled(&Config{K2Kind: X4KindPacman}) {
++		t.Fatal("pacman should be enabled with pkexec + pacman")
++	}
++
++	installDir := t.TempDir()
++	must(t, os.WriteFile(filepath.Join(installDir, X4PackageTypeFile), []byte("pacman\n"), 0o644))
++	c := &Config{GOOS: "linux", GOARCH: "amd64", Target: installDir}
++	k2DetectKind(c)
++	if c.K2Kind != X4KindPacman {
++		t.Fatalf("detected kind = %q, want pacman", c.K2Kind)
++	}
++
++	f := &Feed{Files: []File{
++		{URL: "alma-1.1.0-linux-amd64.deb", SHA512: "d"},
++		{URL: "alma-1.1.0-linux-x86_64.rpm", SHA512: "r"},
++		{URL: "alma-desktop-1.1.0-1-x86_64.pkg.tar.zst", SHA512: "p64"},
++		{URL: "alma-desktop-1.1.0-1-aarch64.pkg.tar.zst", SHA512: "parm"},
++	}}
++	if file, kind, ok := k2PickFile(f, c); !ok || kind != X4KindPacman || file.SHA512 != "p64" {
++		t.Fatalf("amd64 pacman pick: %+v %q %v", file, kind, ok)
++	}
++	cArm := &Config{GOOS: "linux", GOARCH: "arm64", K2Kind: X4KindPacman}
++	if file, kind, ok := k2PickFile(f, cArm); !ok || kind != X4KindPacman || file.SHA512 != "parm" {
++		t.Fatalf("arm64 pacman pick: %+v %q %v", file, kind, ok)
++	}
++
++	zst := append([]byte{0x28, 0xb5, 0x2f, 0xfd}, make([]byte, 4096)...)
++	zstPath := filepath.Join(t.TempDir(), "a.pkg.tar.zst")
++	must(t, os.WriteFile(zstPath, zst, 0o644))
++	if err := x4CheckPackage(X4KindPacman, zstPath); err != nil {
++		t.Fatalf("valid zstd pacman rejected: %v", err)
++	}
++	badPath := filepath.Join(t.TempDir(), "bad.pkg.tar.zst")
++	must(t, os.WriteFile(badPath, []byte("not-a-pacman-package-at-all"), 0o644))
++	if err := x4CheckPackage(X4KindPacman, badPath); err == nil {
++		t.Fatal("invalid pacman accepted")
++	}
++
++	// End-to-end pacman install through pkexec after app exit.
++	t.Setenv("X4_FAIL", "")
++	relaunched := filepath.Join(t.TempDir(), "relaunched")
++	exe := filepath.Join(installDir, "alma")
++	must(t, os.WriteFile(exe, []byte("#!/bin/sh\ntouch '"+relaunched+"'\n"), 0o755))
++	s := newC3Server(t)
++	pkgName := "alma-desktop-1.1.0-1-" + z1ExtArch(runtime.GOARCH, "pkg.tar.zst") + ".pkg.tar.zst"
++	k2Serve(t, s, "1.1.0", pkgName, zst, false)
++	cfg := &Config{URL: s.srv.URL + "/feeds/", Channel: DefaultChannel, Product: Product, Version: "1.0.0",
++		GOOS: "linux", GOARCH: runtime.GOARCH, Target: installDir, Exe: exe, K2Kind: X4KindPacman}
++	app := sleeper(t)
++	u := &Updater{Config: cfg, Pid: app.Process.Pid, CacheDir: t.TempDir()}
++	up, err := u.Check(context.Background())
++	must(t, err)
++	if up.k2Kind != X4KindPacman {
++		t.Fatalf("update kind = %q", up.k2Kind)
++	}
++	must(t, up.Install(context.Background(), nil))
++	must(t, u.MarkRelaunch())
++	app.Process.Kill()
++	app.Wait()
++	k2WaitFor(t, "pacman relaunch", func() bool { _, err := os.Stat(relaunched); return err == nil })
++	k2WaitFor(t, "pacman install", func() bool {
++		b, _ := os.ReadFile(filepath.Join(tools, "calls"))
++		return strings.Contains(string(b), "pacman -U --noconfirm "+filepath.Join(u.staged, "alma-1.1.0.pkg.tar.zst"))
++	})
++	k2WaitFor(t, "pacman cleanup", func() bool { _, err := os.Stat(u.staged); return os.IsNotExist(err) })
++}
+diff --git a/desktop-native/internal/nupdate/z1_latest.go b/desktop-native/internal/nupdate/z1_latest.go
+index d363085..b02f9d4 100644
+--- a/desktop-native/internal/nupdate/z1_latest.go
++++ b/desktop-native/internal/nupdate/z1_latest.go
+@@ -25,12 +25,12 @@ func z1ArtifactName(version, goos, goarch, ext string) string {
+ // z1ExtArch is the arch spelling electron-builder gives a target.
+ func z1ExtArch(goarch, ext string) string {
+ 	switch strings.ToLower(ext) {
+-	case "appimage", "rpm":
++	case "appimage", "rpm", "pkg.tar.zst":
+ 		switch goarch {
+ 		case "amd64":
+ 			return "x86_64"
+ 		case "arm64":
+-			if strings.EqualFold(ext, "rpm") {
++			if strings.EqualFold(ext, "rpm") || strings.EqualFold(ext, "pkg.tar.zst") {
+ 				return "aarch64"
+ 			}
+ 			return "arm64"
+@@ -49,5 +49,8 @@ func z1ExtArch(goarch, ext string) string {
+ // z1ArtifactSuffix is the end of every artifact name of a platform, arch
+ // and extension: what k2PickFile looks for in a feed.
+ func z1ArtifactSuffix(goos, goarch, ext string) string {
++	if strings.EqualFold(ext, "pkg.tar.zst") {
++		return strings.ToLower("-" + z1ExtArch(goarch, ext) + "." + ext)
++	}
+ 	return strings.ToLower("-" + OSName(goos) + "-" + z1ExtArch(goarch, ext) + "." + ext)
+ }

@@ -144,21 +144,21 @@ if [[ "$stripped_count" -eq "${#TARGETS[@]}" ]]; then
     exit 0
 fi
 
-if [[ "$unstripped_count" -ne "${#TARGETS[@]}" ]]; then
-    echo "Error: partial ELF strip state detected (${states[*]})" >&2
-    exit 1
-fi
-
-# Resolve strip tools up front so we fail before mutating anything if a cross-strip tool is missing.
+# Some targets (e.g. a prebuilt Node or native addon) may already arrive stripped
+# depending on the build environment; strip whichever targets still contain
+# unneeded symbols and report cleanly.
 STRIP_TOOLS=()
+TO_STRIP=()
 for target in "${TARGETS[@]}"; do
-    strip_tool="$(resolve_strip_tool "$target")"
-    STRIP_TOOLS+=("$strip_tool")
+    if is_unstripped_elf "$target"; then
+        TO_STRIP+=("$target")
+        STRIP_TOOLS+=("$(resolve_strip_tool "$target")")
+    fi
 done
 
 total_saved=0
-for i in "${!TARGETS[@]}"; do
-    target="${TARGETS[$i]}"
+for i in "${!TO_STRIP[@]}"; do
+    target="${TO_STRIP[$i]}"
     strip_tool="${STRIP_TOOLS[$i]}"
     rel="${target#"$BASE_PATH"/}"
     size_before=$(stat -c %s "$target")

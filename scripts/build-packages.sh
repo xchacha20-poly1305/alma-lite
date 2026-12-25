@@ -2,27 +2,28 @@
 set -euo pipefail
 
 # Build unbundled Pacman, RPM, and DEB packages for Alma using nfpm.
+# Expects extracted/ produced by scripts/build-from-source.sh.
 # Usage: ./scripts/build-packages.sh <VERSION>
 
 VERSION="${1:?VERSION required}"
 REPO_OWNER="${REPO_OWNER:-xchacha20-poly1305}"
 REPO_NAME="${REPO_NAME:-alma-lite}"
 
-if [[ ! -f "extracted/APP_PATH" ]]; then
-    echo "Error: Run scripts/extract-deb.sh first" >&2
+if [[ ! -f "extracted/APP_PATH" || ! -f "extracted/ARCH" ]]; then
+    echo "Error: Run scripts/build-from-source.sh first" >&2
     exit 1
 fi
 
 APP_PATH=$(cat extracted/APP_PATH)
 BASE_PATH="extracted/data/$APP_PATH"
 
-# Derive architectures from the upstream DEB so amd64 and arm64 share one pipeline.
-DEB_ARCH=$(sed -n 's/^Architecture:[[:space:]]*//p' extracted/DEBIAN/control | head -n 1)
+# Derive architectures from extracted/ARCH so amd64 and arm64 share one pipeline.
+DEB_ARCH=$(tr -d '[:space:]' < extracted/ARCH)
 case "$DEB_ARCH" in
     amd64) PKG_ARCH="x86_64" ;;
     arm64) PKG_ARCH="aarch64" ;;
     *)
-        echo "Error: unsupported upstream DEB architecture: '${DEB_ARCH:-unknown}'" >&2
+        echo "Error: unsupported staged architecture: '${DEB_ARCH:-unknown}'" >&2
         exit 1
         ;;
 esac
@@ -231,7 +232,7 @@ build_nfpm_package() {
 }
 
 echo "Building Alma Lite packages for v$VERSION ($PKG_ARCH / $DEB_ARCH)"
-echo "Source: $BASE_PATH (upstream DEB arch: $DEB_ARCH)"
+echo "Source: $BASE_PATH (arch: $DEB_ARCH)"
 echo "Update repo: ${REPO_OWNER}/${REPO_NAME}"
 echo "SOURCE_DATE_EPOCH: $SOURCE_DATE_EPOCH ($(format_epoch))"
 echo "nFPM mtime: $NFPM_MTIME"
@@ -239,8 +240,8 @@ echo ""
 
 mkdir -p dist
 
-# Apply repository patches (remove bundled bun/uv/lark-cli/rtk and patch server.mjs).
-./scripts/apply-patches.sh "$BASE_PATH"
+# Strip debug symbols from bundled Node.js runtime and unstripped native addons.
+./scripts/strip-binaries.sh "$BASE_PATH"
 
 # Point app-update.yml to this repository's GitHub Releases (alma-native nupdate reads url/channel/product).
 echo "Updating app-update.yml..."
@@ -267,11 +268,11 @@ echo "  ✓ Timestamps normalized to $(format_epoch)"
 echo ""
 
 # Common metadata
-DESCRIPTION="Elegant AI Provider Orchestration (uses system bun, uv, rtk, and lark-cli)"
+DESCRIPTION="Elegant AI Provider Orchestration (built from source; uses system bun, uv, rtk, and lark-cli)"
 VENDOR="Alma"
 MAINTAINER="安容 <HystericalDragons@proton.me>"
-LICENSE="Proprietary"
-URL="https://alma.now"
+LICENSE="MIT"
+URL="https://github.com/yetone/alma"
 
 PACMAN_PKG="dist/alma-desktop-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst"
 RPM_PKG="dist/alma-${VERSION}-linux-${PKG_ARCH}.rpm"

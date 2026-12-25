@@ -1,0 +1,185 @@
+diff --git a/desktop-native/cmd/almapack/stage.go b/desktop-native/cmd/almapack/stage.go
+index ef7b41f..6353a9f 100644
+--- a/desktop-native/cmd/almapack/stage.go
++++ b/desktop-native/cmd/almapack/stage.go
+@@ -1,6 +1,7 @@
+ package main
+ 
+ import (
++	"crypto/sha256"
+ 	"encoding/json"
+ 	"fmt"
+ 	"io"
+@@ -516,11 +517,28 @@ func (p *packer) stage() error {
+ 	}
+ 	optional("electron/skills/bundled", "bundled-skills")
+ 	optional("bin/alma", "cli/alma")
+-	optional("bin/tui.mjs", "cli/tui.mjs")
++	if p.goos == "linux" && exists(filepath.Join(lib, "tui.mjs")) {
++		cliTui := filepath.Join(rs, "cli", "tui.mjs")
++		if err := os.MkdirAll(filepath.Dir(cliTui), 0o755); err != nil {
++			return err
++		}
++		os.Remove(cliTui)
++		if err := os.Symlink("../../lib/tui.mjs", cliTui); err != nil {
++			return err
++		}
++	} else {
++		optional("bin/tui.mjs", "cli/tui.mjs")
++	}
+ 	optional("bin/alma-computer-use-mcp.mjs", "cli/alma-computer-use-mcp.mjs")
+ 	optional("electron/tts", "tts")
+ 	optional("electron/chrome-extension", "chrome-extension")
+ 	optional("public/AppIcons", "AppIcons")
++	if p.goos == "linux" {
++		iconsDir := filepath.Join(rs, "AppIcons")
++		for _, name := range []string{"alma.icns", "alma-alt1.icns", "alma.ico", "alma-alt1.ico", "AppIcon.iconset", "Assets.xcassets"} {
++			os.RemoveAll(filepath.Join(iconsDir, name))
++		}
++	}
+ 	if err := buildWeb(p.wt, filepath.Join(rs, "web"), p.version); err != nil { // web.go: the Web UI alma-server serves
+ 		return err
+ 	}
+@@ -693,6 +711,65 @@ func pruneNodeModules(dir, goos, goarch string) {
+ 		}
+ 		return nil
+ 	})
++	// Deduplicate onnxruntime-node's libonnxruntime.so.1 copy on Linux via a
++	// relative symlink when it matches libonnxruntime.so.1.* byte-for-byte.
++	if goos == "linux" {
++		ortArchDir := filepath.Join(ortBin, "linux", arch)
++		if matches, _ := filepath.Glob(filepath.Join(ortArchDir, "libonnxruntime.so.1.*")); len(matches) == 1 {
++			so1 := filepath.Join(ortArchDir, "libonnxruntime.so.1")
++			if fi1, err1 := os.Lstat(so1); err1 == nil && fi1.Mode().IsRegular() {
++				if fiV, errV := os.Lstat(matches[0]); errV == nil && fiV.Mode().IsRegular() && sameFileSHA256(so1, matches[0]) {
++					os.Remove(so1)
++					_ = os.Symlink(filepath.Base(matches[0]), so1)
++				}
++			}
++		}
++	}
++	// @fugood/whisper.node ships build-time C++ sources (whisper.cpp, src,
++	// CMakeLists.txt, scripts) that are never loaded at runtime.
++	if whisperDir := filepath.Join(dir, "@fugood", "whisper.node"); exists(filepath.Join(whisperDir, "lib")) {
++		for _, sub := range []string{"whisper.cpp", "src", "CMakeLists.txt", "scripts"} {
++			os.RemoveAll(filepath.Join(whisperDir, sub))
++		}
++	}
++	// jieba-wasm ships deno, bundler, and web targets alongside nodejs.
++	if jiebaPkg := filepath.Join(dir, "jieba-wasm", "pkg"); exists(filepath.Join(jiebaPkg, "nodejs")) {
++		for _, sub := range []string{"deno", "bundler", "web"} {
++			os.RemoveAll(filepath.Join(jiebaPkg, sub))
++		}
++	}
++	// On Linux, node-pty ships Windows ConPTY binaries and build-time sources.
++	if goos == "linux" {
++		if ptyDir := filepath.Join(dir, "node-pty"); exists(filepath.Join(ptyDir, "lib")) {
++			for _, sub := range []string{"third_party", "deps", "src", "binding.gyp", "node-addon-api", "scripts", "typings"} {
++				os.RemoveAll(filepath.Join(ptyDir, sub))
++			}
++		}
++	}
++	// TypeScript type declarations are unused at runtime.
++	os.RemoveAll(filepath.Join(dir, "@types"))
++}
++
++func sameFileSHA256(a, b string) bool {
++	ha, errA := fileSHA256(a)
++	hb, errB := fileSHA256(b)
++	return errA == nil && errB == nil && ha == hb
++}
++
++func fileSHA256(path string) ([sha256.Size]byte, error) {
++	var zero [sha256.Size]byte
++	f, err := os.Open(path)
++	if err != nil {
++		return zero, err
++	}
++	defer f.Close()
++	h := sha256.New()
++	if _, err := io.Copy(h, f); err != nil {
++		return zero, err
++	}
++	var sum [sha256.Size]byte
++	copy(sum[:], h.Sum(nil))
++	return sum, nil
+ }
+ 
+ // prebuildIsOther tells a prebuilds/<platform>-<arch> directory (prebuildify's
+diff --git a/desktop-native/cmd/almapack/stage_prune_test.go b/desktop-native/cmd/almapack/stage_prune_test.go
+index f2bd213..88fb808 100644
+--- a/desktop-native/cmd/almapack/stage_prune_test.go
++++ b/desktop-native/cmd/almapack/stage_prune_test.go
+@@ -198,3 +198,72 @@ func TestRuntimePackagesHaveResolvedFiles(t *testing.T) {
+ 		return nil
+ 	})
+ }
++
++func TestPruneNodeModulesLinuxSlim(t *testing.T) {
++	nm := t.TempDir()
++	files := map[string]string{
++		"onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1.21.0": "same-onnx-binary",
++		"onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1":      "same-onnx-binary",
++		"@fugood/whisper.node/lib/index.js":                               "ok",
++		"@fugood/whisper.node/whisper.cpp/ggml.c":                         "src",
++		"@fugood/whisper.node/src/main.cpp":                               "src",
++		"@fugood/whisper.node/CMakeLists.txt":                             "cmake",
++		"@fugood/whisper.node/scripts/build.js":                           "script",
++		"jieba-wasm/pkg/nodejs/jieba.js":                                  "ok",
++		"jieba-wasm/pkg/deno/jieba.js":                                    "drop",
++		"jieba-wasm/pkg/bundler/jieba.js":                                 "drop",
++		"jieba-wasm/pkg/web/jieba.js":                                     "drop",
++		"node-pty/lib/index.js":                                           "ok",
++		"node-pty/build/Release/pty.node":                                 "ok",
++		"node-pty/third_party/conpty/conpty.dll":                          "drop",
++		"node-pty/deps/winpty/src.cc":                                     "drop",
++		"node-pty/src/unix/pty.cc":                                        "drop",
++		"node-pty/binding.gyp":                                            "drop",
++		"@types/node/index.d.ts":                                          "drop",
++	}
++	for rel, body := range files {
++		p := filepath.Join(nm, filepath.FromSlash(rel))
++		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
++			t.Fatal(err)
++		}
++	}
++
++	pruneNodeModules(nm, "linux", "amd64")
++
++	so1 := filepath.Join(nm, "onnxruntime-node/bin/napi-v3/linux/x64/libonnxruntime.so.1")
++	target, err := os.Readlink(so1)
++	if err != nil || target != "libonnxruntime.so.1.21.0" {
++		t.Fatalf("libonnxruntime.so.1 symlink = %q, err = %v", target, err)
++	}
++	for _, keep := range []string{
++		"@fugood/whisper.node/lib/index.js",
++		"jieba-wasm/pkg/nodejs/jieba.js",
++		"node-pty/lib/index.js",
++		"node-pty/build/Release/pty.node",
++	} {
++		if _, err := os.Stat(filepath.Join(nm, filepath.FromSlash(keep))); err != nil {
++			t.Errorf("expected kept file missing: %s", keep)
++		}
++	}
++	for _, drop := range []string{
++		"@fugood/whisper.node/whisper.cpp",
++		"@fugood/whisper.node/src",
++		"@fugood/whisper.node/CMakeLists.txt",
++		"@fugood/whisper.node/scripts",
++		"jieba-wasm/pkg/deno",
++		"jieba-wasm/pkg/bundler",
++		"jieba-wasm/pkg/web",
++		"node-pty/third_party",
++		"node-pty/deps",
++		"node-pty/src",
++		"node-pty/binding.gyp",
++		"@types",
++	} {
++		if _, err := os.Lstat(filepath.Join(nm, filepath.FromSlash(drop))); !os.IsNotExist(err) {
++			t.Errorf("expected pruned path still exists: %s", drop)
++		}
++	}
++}

@@ -114,7 +114,9 @@ $(echo "$RELEASE_NOTES" | sed 's/^/  /')
   ---
 
   **Package Information:**
-  - Bundled bun, uv, rtk, and lark-cli are removed so host system binaries are used
+  - Built directly from yetone/alma source (MIT) with source-level patches
+  - Bundled bun, uv, rtk, and lark-cli are omitted (-vendor none) so host system binaries are used
+  - Linux in-app auto-update is enabled for DEB, RPM, and Pacman installs
   - Bundled Node.js runtime is retained for native addon ABI compatibility
   - For installation instructions, visit: https://github.com/${REPO_OWNER}/${REPO_NAME}
 EOF

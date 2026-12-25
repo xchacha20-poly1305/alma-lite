@@ -1,0 +1,88 @@
+diff --git a/desktop-native/internal/sidecar/fa6_cli.go b/desktop-native/internal/sidecar/fa6_cli.go
+index 0fc50f5..f96f499 100644
+--- a/desktop-native/internal/sidecar/fa6_cli.go
++++ b/desktop-native/internal/sidecar/fa6_cli.go
+@@ -67,7 +67,57 @@ func fa6CLIWrapper(bundle, home, localAppData, goos, appImage string) (path, con
+ 		return filepath.Join(localAppData, "Alma", "bin", "alma.cmd"), "@echo off\r\n\"" + bun + "\" \"" + cli + "\" %*\r\n", true
+ 	}
+ 	bun := filepath.Join(res, "bun", "bun")
+-	return filepath.Join(home, ".local", "bin", "alma"), fa6PosixWrapper(bun, cli, appImage), true
++	if st, err := os.Stat(bun); err == nil && !st.IsDir() {
++		return filepath.Join(home, ".local", "bin", "alma"), fa6PosixWrapper(bun, cli, appImage), true
++	}
++	return filepath.Join(home, ".local", "bin", "alma"), fa6PosixSystemWrapper(bundle, cli, appImage), true
++}
++
++// fa6PosixSystemWrapper is used when the bundle omits resources/bun/bun
++// (e.g. -vendor none): it delegates to host bun on PATH / standard dirs and
++// falls back to the bundled Node runtime for resources/cli/alma.
++func fa6PosixSystemWrapper(bundle, cli, appImage string) string {
++	qCli := fa6ShellQuote(cli)
++	qNode := fa6ShellQuote(filepath.Join(bundle, "runtime", "alma-server"))
++	qNodeAlt := fa6ShellQuote(filepath.Join(bundle, "runtime", "node"))
++	lines := []string{
++		"#!/bin/sh",
++		"set -eu",
++	}
++	if appImage != "" {
++		img := fa6ShellQuote(appImage)
++		lines = append(lines,
++			"if [ ! -f \""+qCli+"\" ]; then",
++			"    echo \"alma: Alma is not running. Start it first: \\\""+img+"\\\"\" >&2",
++			"    echo \"      App flags go to the AppImage itself, e.g. \\\""+img+"\\\" --ozone-platform=x11\" >&2",
++			"    exit 1",
++			"fi",
++		)
++	}
++	lines = append(lines,
++		"old_ifs=\"$IFS\"",
++		"set -f",
++		"IFS=:",
++		"for dir in ${PATH:-} ${HOME:+\"$HOME/.bun/bin\"} ${HOME:+\"$HOME/.local/bin\"} /usr/local/bin /usr/bin; do",
++		"    [ -n \"$dir\" ] || continue",
++		"    if [ -f \"$dir/bun\" ] && [ -x \"$dir/bun\" ]; then",
++		"        IFS=\"$old_ifs\"",
++		"        set +f",
++		"        exec \"$dir/bun\" \""+qCli+"\" \"$@\"",
++		"    fi",
++		"done",
++		"IFS=\"$old_ifs\"",
++		"set +f",
++		"for rt in \""+qNode+"\" \""+qNodeAlt+"\"; do",
++		"    if [ -x \"$rt\" ]; then",
++		"        exec \"$rt\" \""+qCli+"\" \"$@\"",
++		"    fi",
++		"done",
++		"echo \"Error: neither host bun nor bundled Alma Node runtime found.\" >&2",
++		"exit 127",
++		"",
++	)
++	return strings.Join(lines, "\n")
+ }
+ 
+ // fa6PosixWrapper is cli-wrapper.ts posixCliWrapperContent: an AppImage
+diff --git a/desktop-native/internal/sidecar/fa6_cli_test.go b/desktop-native/internal/sidecar/fa6_cli_test.go
+index 6c89986..1b92da1 100644
+--- a/desktop-native/internal/sidecar/fa6_cli_test.go
++++ b/desktop-native/internal/sidecar/fa6_cli_test.go
+@@ -16,7 +16,20 @@ func TestFa6CLIWrapper(t *testing.T) {
+ 	_ = os.WriteFile(cli, []byte("x"), 0o644)
+ 	bun := filepath.Join(bundle, "resources", "bun", "bun")
+ 
++	// Without bundled bun (-vendor none): falls back to host bun or bundled Node runtime.
+ 	path, content, ok := fa6CLIWrapper(bundle, "/h", "", "linux", "")
++	if !ok || path != filepath.Join("/h", ".local", "bin", "alma") ||
++		!os.IsNotExist(func() error { _, err := os.Stat(bun); return err }()) ||
++		filepath.Base(path) != "alma" ||
++		len(content) == 0 ||
++		content[:10] != "#!/bin/sh\n" {
++		t.Errorf("unbundled posix: %q %q %v", path, content, ok)
++	}
++
++	// With bundled bun: upstream direct exec wrapper.
++	_ = os.MkdirAll(filepath.Dir(bun), 0o755)
++	_ = os.WriteFile(bun, []byte("b"), 0o755)
++	path, content, ok = fa6CLIWrapper(bundle, "/h", "", "linux", "")
+ 	if !ok || path != filepath.Join("/h", ".local", "bin", "alma") || content != "#!/bin/bash\nexec \""+fa6ShellQuote(bun)+"\" \""+fa6ShellQuote(cli)+"\" \"$@\"\n" {
+ 		t.Errorf("posix: %q %q", path, content)
+ 	}
