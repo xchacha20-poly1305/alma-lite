@@ -1,0 +1,2027 @@
+diff --git a/bin/alma b/bin/alma
+index fe92065..efc916f 100755
+--- a/bin/alma
++++ b/bin/alma
+@@ -14874,12 +14874,12 @@ Options:
+         const asJson = hasFlag('json');
+ 
+         if (!subcmd || subcmd === 'help') {
+-            console.log(`alma cu — macOS desktop automation (Codex-compatible verb set)
++            console.log(`alma cu — macOS & Linux desktop automation (Codex-compatible verb set)
+ 
+ DISCOVERY
+-  alma cu status                      Helper bundle + daemon status
+-  alma cu doctor                      Ping daemon + report permissions
+-  alma cu grant                       Trigger AX permission dialog
++  alma cu status                      Helper binary + daemon status
++  alma cu doctor                      Ping daemon + report permissions/backends
++  alma cu grant                       Trigger permission/desktop setup (AX on macOS, AT-SPI/extension on Linux)
+   alma cu list_apps [--days=14]       Running + recently-used apps (w/ freq)
+   alma cu apps [--json]               Running apps only (legacy)
+   alma cu windows <bundle|pid>        List AX windows of an app
+@@ -14929,26 +14929,72 @@ stale across turns, so the screenshot is your visual anchor.
+             if (!status.available) {
+                 console.log('helper:    NOT FOUND');
+                 console.log('platform: ', status.platform);
+-                console.log('\nBuild the helper with: pnpm build:computer-use');
++                if (status.platform === 'linux') {
++                    console.log('\nInstall or reinstall Alma with resources/computer-use/alma-computer-use.');
++                } else {
++                    console.log('\nBuild the helper with: pnpm build:computer-use');
++                }
+                 process.exit(1);
+             }
+             const ping = await api('GET', '/api/computer-use/ping');
+             const perms = await api('GET', '/api/computer-use/permissions');
+             console.log(`helper:              ${status.helper_path}`);
+             console.log(`daemon:              v${ping.version} (uptime ${ping.uptime_s}s)`);
+-            console.log(`accessibility:       ${perms.accessibility ? 'granted' : 'NOT granted'}`);
+-            console.log(`screen recording:    ${perms.screen_recording ? 'granted' : 'NOT granted'}`);
+-            if (!perms.accessibility) {
+-                console.log('\nRun `alma cu grant`, then grant "Alma Computer Use" in');
+-                console.log('System Settings → Privacy & Security → Accessibility.');
++            if (status.platform === 'linux' || perms.linux_doctor) {
++                console.log(`accessibility (AT-SPI): ${perms.accessibility ? 'ready' : 'NOT ready'}`);
++                console.log(`screen & input:         ${perms.screen_recording ? 'ready' : 'NOT ready'}`);
++                const doc = perms.linux_doctor;
++                if (doc) {
++                    if (doc.session_type || doc.desktop) {
++                        console.log(`desktop:                ${[doc.desktop, doc.session_type].filter(Boolean).join(' / ')}`);
++                    }
++                    if (Array.isArray(doc.input_backends) && doc.input_backends.length) {
++                        console.log(`input backends:         ${doc.input_backends.join(', ')}`);
++                    }
++                    if (Array.isArray(doc.screenshot_backends) && doc.screenshot_backends.length) {
++                        console.log(`screenshot backends:    ${doc.screenshot_backends.join(', ')}`);
++                    }
++                    if (Array.isArray(doc.window_backends) && doc.window_backends.length) {
++                        console.log(`window backends:        ${doc.window_backends.join(', ')}`);
++                    }
++                    if (Array.isArray(doc.blockers) && doc.blockers.length) {
++                        console.log(`blockers:               ${doc.blockers.join('; ')}`);
++                    }
++                    if (Array.isArray(doc.warnings) && doc.warnings.length) {
++                        console.log(`warnings:               ${doc.warnings.join('; ')}`);
++                    }
++                    if (doc.recommended_next_step) {
++                        console.log(`next step:              ${doc.recommended_next_step}`);
++                    }
++                }
++                if (!perms.accessibility || (doc && doc.gnome_extension_needed)) {
++                    console.log('\nRun `alma cu grant` to enable AT-SPI accessibility and configure desktop window targeting.');
++                }
++            } else {
++                console.log(`accessibility:       ${perms.accessibility ? 'granted' : 'NOT granted'}`);
++                console.log(`screen recording:    ${perms.screen_recording ? 'granted' : 'NOT granted'}`);
++                if (!perms.accessibility) {
++                    console.log('\nRun `alma cu grant`, then grant "Alma Computer Use" in');
++                    console.log('System Settings → Privacy & Security → Accessibility.');
++                }
+             }
+             return;
+         }
+ 
+         if (subcmd === 'grant') {
+             const data = await api('POST', '/api/computer-use/grant');
+-            if (data.accessibility) console.log('Accessibility already granted.');
+-            else console.log('Requested Accessibility permission. Approve the dialog, then `alma cu doctor`.');
++            if (data.message) {
++                console.log(data.message);
++            } else if (data.accessibility) {
++                console.log('Accessibility already granted.');
++            } else if (process.platform === 'linux') {
++                console.log('Ran Linux desktop setup. Run `alma cu doctor` to verify AT-SPI and portal readiness.');
++            } else {
++                console.log('Requested Accessibility permission. Approve the dialog, then `alma cu doctor`.');
++            }
++            if (data.requires_shell_reload) {
++                console.log('Note: GNOME Shell extension installed — log out and log back in once for it to activate.');
++            }
+             return;
+         }
+ 
+diff --git a/desktop-native/internal/api/settings_computeruse.go b/desktop-native/internal/api/settings_computeruse.go
+index 89a5b80..b1d3ad3 100644
+--- a/desktop-native/internal/api/settings_computeruse.go
++++ b/desktop-native/internal/api/settings_computeruse.go
+@@ -15,6 +15,20 @@ type CUStatus struct {
+ 	Platform   string  `json:"platform"`
+ }
+ 
++// CULinuxDoctor is the optional linux_doctor diagnostics block returned by
++// GET /api/computer-use/permissions on Linux.
++type CULinuxDoctor struct {
++	SessionType          string   `json:"session_type"`
++	Desktop              string   `json:"desktop"`
++	Blockers             []string `json:"blockers,omitempty"`
++	Warnings             []string `json:"warnings,omitempty"`
++	RecommendedNextStep  string   `json:"recommended_next_step,omitempty"`
++	InputBackends        []string `json:"input_backends,omitempty"`
++	ScreenshotBackends   []string `json:"screenshot_backends,omitempty"`
++	WindowBackends       []string `json:"window_backends,omitempty"`
++	GnomeExtensionNeeded bool     `json:"gnome_extension_needed,omitempty"`
++}
++
+ // CUPermissions is GET /api/computer-use/permissions.
+ type CUPermissions struct {
+ 	Accessibility   bool `json:"accessibility"`
+@@ -23,6 +37,15 @@ type CUPermissions struct {
+ 		Armed       bool `json:"armed"`
+ 		ArmFailures int  `json:"arm_failures"`
+ 	} `json:"focus_guard"`
++	LinuxDoctor *CULinuxDoctor `json:"linux_doctor,omitempty"`
++}
++
++// CUGrantResult is POST /api/computer-use/grant.
++type CUGrantResult struct {
++	Prompted            bool   `json:"prompted"`
++	Accessibility       bool   `json:"accessibility"`
++	RequiresShellReload bool   `json:"requires_shell_reload,omitempty"`
++	Message             string `json:"message,omitempty"`
+ }
+ 
+ // CUPing is GET /api/computer-use/ping.
+@@ -65,10 +88,14 @@ func (c *Client) CUApprovals(ctx context.Context) ([]CUApproval, error) {
+ 	return out.Approvals, err
+ }
+ 
+-// CUGrant is POST /api/computer-use/grant: the helper raises the macOS
+-// Accessibility prompt.
+-func (c *Client) CUGrant(ctx context.Context) error {
+-	return c.do(ctx, http.MethodPost, "/api/computer-use/grant", nil, nil)
++// CUGrant is POST /api/computer-use/grant: triggers the macOS Accessibility
++// prompt or Linux desktop accessibility/window-targeting setup.
++func (c *Client) CUGrant(ctx context.Context) (*CUGrantResult, error) {
++	var out CUGrantResult
++	if err := c.do(ctx, http.MethodPost, "/api/computer-use/grant", nil, &out); err != nil {
++		return nil, err
++	}
++	return &out, nil
+ }
+ 
+ // CURevoke is DELETE /api/computer-use/approvals/:bundleId.
+diff --git a/desktop-native/internal/app/settings_computeruse.go b/desktop-native/internal/app/settings_computeruse.go
+index e932343..2721205 100644
+--- a/desktop-native/internal/app/settings_computeruse.go
++++ b/desktop-native/internal/app/settings_computeruse.go
+@@ -3,6 +3,7 @@ package app
+ import (
+ 	"fmt"
+ 	"math"
++	"runtime"
+ 	"strings"
+ 	"time"
+ 
+@@ -157,8 +158,15 @@ func (a *App) settingsComputerUse(c *ui.Context, p *theme.Palette) {
+ 					ui.Icon(c, siCUCpu).Size(13, 13).TextColor(p.MutedForeground)
+ 					g4Text(c, g4T("settings.computerUse.title", "Computer Use"), 13, dnLH(13), 500, p.Foreground)
+ 				})
+-				g4Rich(c, textSm, 16.25, p.MutedForeground,
+-					g4T("settings.computerUse.desc1", ""), "`Alma Computer Use.app`", g4T("settings.computerUse.desc2", ""))
++				if runtime.GOOS == "linux" {
++					g4Rich(c, textSm, 16.25, p.MutedForeground,
++						g4T("settings.computerUse.descLinux1", "Lets Alma drive native Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using the bundled helper ("),
++						"`alma-computer-use`",
++						g4T("settings.computerUse.descLinux2", ")."))
++				} else {
++					g4Rich(c, textSm, 16.25, p.MutedForeground,
++						g4T("settings.computerUse.desc1", ""), "`Alma Computer Use.app`", g4T("settings.computerUse.desc2", ""))
++				}
+ 			})
+ 
+ 			// Helper status
+@@ -168,6 +176,9 @@ func (a *App) settingsComputerUse(c *ui.Context, p *theme.Palette) {
+ 					ui.Row(c).Gap(sgIconX).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
+ 						cuStatusIcon(c, p, available)
+ 						path := g4T("settings.computerUse.helperPathMissing", "(not found — run `pnpm build:computer-use`)")
++						if runtime.GOOS == "linux" {
++							path = g4T("settings.computerUse.helperPathMissingLinux", "(not found — reinstall Alma with resources/computer-use/alma-computer-use)")
++						}
+ 						if st.helper != nil && st.helper.HelperPath != nil {
+ 							path = *st.helper.HelperPath
+ 						}
+@@ -189,10 +200,15 @@ func (a *App) settingsComputerUse(c *ui.Context, p *theme.Palette) {
+ 							cuStatusIcon(c, p, ok)
+ 						})
+ 					}
+-					perm(g4T("settings.computerUse.accessibility", "Accessibility"), st.perms != nil && st.perms.Accessibility)
+-					perm(g4T("settings.computerUse.screenRecording", "Screen Recording"), st.perms != nil && st.perms.ScreenRecording)
++					if runtime.GOOS == "linux" {
++						perm(g4T("settings.computerUse.accessibilityLinux", "Accessibility (AT-SPI)"), st.perms != nil && st.perms.Accessibility)
++						perm(g4T("settings.computerUse.screenInputLinux", "Screen & Input"), st.perms != nil && st.perms.ScreenRecording)
++					} else {
++						perm(g4T("settings.computerUse.accessibility", "Accessibility"), st.perms != nil && st.perms.Accessibility)
++						perm(g4T("settings.computerUse.screenRecording", "Screen Recording"), st.perms != nil && st.perms.ScreenRecording)
++					}
+ 				})
+-				if st.perms != nil && st.perms.FocusGuard != nil && st.perms.FocusGuard.ArmFailures > 0 {
++				if runtime.GOOS != "linux" && st.perms != nil && st.perms.FocusGuard != nil && st.perms.FocusGuard.ArmFailures > 0 {
+ 					sgNote(c, p.Destructive.Alpha(0.4), p.Destructive.Alpha(0.1)).Children(func() {
+ 						ui.Icon(c, siCUShieldAlert).Size(11.375, 11.375).TextColor(p.Destructive).Margin(sgNoteIconY, 0, 0, 0).Shrink(0)
+ 						ui.Column(c).Gap(sgTextY).Shrink(1).MinWidth(0).Children(func() {
+@@ -206,8 +222,12 @@ func (a *App) settingsComputerUse(c *ui.Context, p *theme.Palette) {
+ 					if st.granting {
+ 						icon = siLoaderCircle
+ 					}
++					grantLabel := g4T("settings.computerUse.triggerAxDialog", "Trigger AX dialog")
++					if runtime.GOOS == "linux" {
++						grantLabel = g4T("settings.computerUse.setupDesktop", "Setup desktop")
++					}
+ 					if g4Btn(c.Key("cu-grant"), p, g4B{v: g4Outline, sm: true, icon: icon, iconSize: 11.375, gap: 9.75, spin: st.granting,
+-						label: g4T("settings.computerUse.triggerAxDialog", "Trigger AX dialog"), disabled: st.granting}).Clicked() && !st.granting {
++						label: grantLabel, disabled: st.granting}).Clicked() && !st.granting {
+ 						a.cuGrant(st)
+ 					}
+ 					if g4Btn(c.Key("cu-refresh"), p, g4B{v: g4Outline, sm: true, icon: siCURefreshCw, iconSize: 11.375, gap: 9.75,
+@@ -361,10 +381,27 @@ func (a *App) cuGrant(st *cuState) {
+ 	st.granting = true
+ 	client, ctx := a.client, a.ctx
+ 	go func() {
+-		err := client.CUGrant(ctx)
++		res, err := client.CUGrant(ctx)
+ 		a.update(func() {
+ 			st.granting = false
+ 			if err != nil {
++				if runtime.GOOS == "linux" {
++					st.testResult = "✗ " + err.Error()
++				}
++				return
++			}
++			if runtime.GOOS == "linux" && res != nil {
++				var lines []string
++				if res.Message != "" {
++					lines = append(lines, res.Message)
++				}
++				if res.RequiresShellReload {
++					lines = append(lines, g4T("settings.computerUse.shellReloadHint", "GNOME Shell extension installed — log out and log back in once for it to activate."))
++				}
++				if len(lines) > 0 {
++					st.testResult = strings.Join(lines, "\n")
++				}
++				a.cuLoadPerms(st)
+ 				return
+ 			}
+ 			// Give the user a beat to react to the macOS dialog, then poll.
+@@ -412,15 +449,51 @@ func (a *App) cuRunTest(st *cuState) {
+ 			}
+ 			bits := []string{g4T("settings.computerUse.helperAlive", "✓ Helper v{{version}} alive (uptime {{uptime}}s)",
+ 				"version", pg.Version, "uptime", pg.UptimeS)}
+-			if pm.Accessibility {
+-				bits = append(bits, g4T("settings.computerUse.axGranted", "✓ Accessibility permission granted"))
+-			} else {
+-				bits = append(bits, g4T("settings.computerUse.axMissing", "✗ Accessibility permission missing"))
+-			}
+-			if pm.ScreenRecording {
+-				bits = append(bits, g4T("settings.computerUse.srGranted", "✓ Screen Recording permission granted"))
++			if runtime.GOOS == "linux" || pm.LinuxDoctor != nil {
++				if pm.Accessibility {
++					bits = append(bits, g4T("settings.computerUse.axGrantedLinux", "✓ Accessibility (AT-SPI) ready"))
++				} else {
++					bits = append(bits, g4T("settings.computerUse.axMissingLinux", "✗ Accessibility (AT-SPI) not ready"))
++				}
++				if pm.ScreenRecording {
++					bits = append(bits, g4T("settings.computerUse.srGrantedLinux", "✓ Screen & Input ready"))
++				} else {
++					bits = append(bits, g4T("settings.computerUse.srMissingLinux", "✗ Screen & Input not ready"))
++				}
++				if doc := pm.LinuxDoctor; doc != nil {
++					if doc.Desktop != "" || doc.SessionType != "" {
++						bits = append(bits, fmt.Sprintf("Desktop: %s (%s)", doc.Desktop, doc.SessionType))
++					}
++					if len(doc.InputBackends) > 0 {
++						bits = append(bits, "Input backends: "+strings.Join(doc.InputBackends, ", "))
++					}
++					if len(doc.ScreenshotBackends) > 0 {
++						bits = append(bits, "Screenshot backends: "+strings.Join(doc.ScreenshotBackends, ", "))
++					}
++					if len(doc.WindowBackends) > 0 {
++						bits = append(bits, "Window backends: "+strings.Join(doc.WindowBackends, ", "))
++					}
++					for _, b := range doc.Blockers {
++						bits = append(bits, "✗ Blocker: "+b)
++					}
++					for _, w := range doc.Warnings {
++						bits = append(bits, "! Warning: "+w)
++					}
++					if doc.RecommendedNextStep != "" {
++						bits = append(bits, "Next step: "+doc.RecommendedNextStep)
++					}
++				}
+ 			} else {
+-				bits = append(bits, g4T("settings.computerUse.srMissing", "✗ Screen Recording permission missing"))
++				if pm.Accessibility {
++					bits = append(bits, g4T("settings.computerUse.axGranted", "✓ Accessibility permission granted"))
++				} else {
++					bits = append(bits, g4T("settings.computerUse.axMissing", "✗ Accessibility permission missing"))
++				}
++				if pm.ScreenRecording {
++					bits = append(bits, g4T("settings.computerUse.srGranted", "✓ Screen Recording permission granted"))
++				} else {
++					bits = append(bits, g4T("settings.computerUse.srMissing", "✗ Screen Recording permission missing"))
++				}
+ 			}
+ 			return strings.Join(bits, "\n")
+ 		}()
+diff --git a/desktop-native/internal/app/winmac_gates.go b/desktop-native/internal/app/winmac_gates.go
+index 392d04e..197c1a2 100644
+--- a/desktop-native/internal/app/winmac_gates.go
++++ b/desktop-native/internal/app/winmac_gates.go
+@@ -6,16 +6,17 @@ import (
+ )
+ 
+ // settingsMacOnlyTabs are Settings sections with nothing behind them off
+-// macOS: Computer Use and Appshots run on the Swift helper
+-// (computer-use/), and Permissions lists macOS privacy grants only (off
+-// macOS it said "No permissions are needed on Windows" under a subtitle
+-// about this Mac's System Settings). Discord: sukkk.
+-var settingsMacOnlyTabs = map[string]bool{"computer-use": true, "appshots": true, "permissions": true}
++// macOS: Appshots runs on the Swift helper (computer-use/), and Permissions
++// lists macOS privacy grants only. Computer Use runs on both macOS and Linux.
++var settingsMacOnlyTabs = map[string]bool{"appshots": true, "permissions": true}
+ 
+ // settingsTabShown reports whether the section exists on this OS.
+ func settingsTabShown(id string) bool { return settingsTabShownOn(runtime.GOOS, id) }
+ 
+ func settingsTabShownOn(goos, id string) bool {
++	if id == "computer-use" {
++		return goos == "darwin" || goos == "linux"
++	}
+ 	return goos == "darwin" || !settingsMacOnlyTabs[id]
+ }
+ 
+diff --git a/desktop-native/internal/app/winmac_gates_test.go b/desktop-native/internal/app/winmac_gates_test.go
+index 40766f7..41fc932 100644
+--- a/desktop-native/internal/app/winmac_gates_test.go
++++ b/desktop-native/internal/app/winmac_gates_test.go
+@@ -7,10 +7,17 @@ import (
+ 	"github.com/yetone/alma/desktop-native/internal/herdr"
+ )
+ 
+-// Windows and Linux leave out what only macOS can do, and spell keys
+-// the PC way (Discord: sukkk).
+-func TestWinMacGates(t *testing.T) {
+-	for _, id := range []string{"computer-use", "appshots", "permissions"} {
++func TestSettingsTabShown(t *testing.T) {
++	if !settingsTabShownOn("darwin", "computer-use") {
++		t.Error("computer-use hidden on macOS")
++	}
++	if !settingsTabShownOn("linux", "computer-use") {
++		t.Error("computer-use hidden on Linux")
++	}
++	if settingsTabShownOn("windows", "computer-use") {
++		t.Error("computer-use shown on Windows")
++	}
++	for _, id := range []string{"appshots", "permissions"} {
+ 		if settingsTabShownOn("windows", id) || settingsTabShownOn("linux", id) {
+ 			t.Errorf("%s shown off macOS", id)
+ 		}
+@@ -18,6 +25,12 @@ func TestWinMacGates(t *testing.T) {
+ 			t.Errorf("%s hidden on macOS", id)
+ 		}
+ 	}
++}
++
++// Windows and Linux leave out what only macOS can do, and spell keys
++// the PC way (Discord: sukkk).
++func TestWinMacGates(t *testing.T) {
++	TestSettingsTabShown(t)
+ 	for _, id := range []string{"general", "activity", "mobileRelay", "keybindings"} {
+ 		if !settingsTabShownOn("windows", id) {
+ 			t.Errorf("%s hidden on Windows", id)
+diff --git a/desktop-native/internal/i18n/locales/en.json b/desktop-native/internal/i18n/locales/en.json
+index 2726ea6..a17c7b3 100644
+--- a/desktop-native/internal/i18n/locales/en.json
++++ b/desktop-native/internal/i18n/locales/en.json
+@@ -3180,7 +3180,18 @@
+             "revoke": "Revoke",
+             "revokeTitle": "Revoke approval?",
+             "revokeDesc1": "Alma will no longer be allowed to drive ",
+-            "revokeDesc2": " until you approve it again."
++            "revokeDesc2": " until you approve it again.",
++            "descLinux1": "Lets Alma drive native Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using the bundled helper (",
++            "descLinux2": ").",
++            "helperPathMissingLinux": "(not found — reinstall Alma with resources/computer-use/alma-computer-use)",
++            "accessibilityLinux": "Accessibility (AT-SPI)",
++            "screenInputLinux": "Screen & Input",
++            "setupDesktop": "Setup desktop",
++            "shellReloadHint": "GNOME Shell extension installed — log out and log back in once for it to activate.",
++            "axGrantedLinux": "✓ Accessibility (AT-SPI) ready",
++            "axMissingLinux": "✗ Accessibility (AT-SPI) not ready",
++            "srGrantedLinux": "✓ Screen & Input ready",
++            "srMissingLinux": "✗ Screen & Input not ready"
+         },
+         "activityRecorder": {
+             "justNow": "just now",
+diff --git a/desktop-native/internal/i18n/locales/ja.json b/desktop-native/internal/i18n/locales/ja.json
+index a65c90d..63aeaa8 100644
+--- a/desktop-native/internal/i18n/locales/ja.json
++++ b/desktop-native/internal/i18n/locales/ja.json
+@@ -3132,7 +3132,18 @@
+             "revoke": "取り消し",
+             "revokeTitle": "承認を取り消しますか？",
+             "revokeDesc1": "Alma は ",
+-            "revokeDesc2": " を再承認するまで操作できなくなります。"
++            "revokeDesc2": " を再承認するまで操作できなくなります。",
++            "descLinux1": "Alma が同梱のヘルパー（",
++            "descLinux2": "）を使い、AT-SPI・ポータル・コンポジター/X11 経由でネイティブ Linux デスクトップアプリを操作できるようにします。",
++            "helperPathMissingLinux": "（見つかりません——resources/computer-use/alma-computer-use を含む Alma を再インストールしてください）",
++            "accessibilityLinux": "アクセシビリティ (AT-SPI)",
++            "screenInputLinux": "画面と入力",
++            "setupDesktop": "デスクトップをセットアップ",
++            "shellReloadHint": "GNOME Shell 拡張機能をインストールしました——有効化するため一度ログアウトして再ログインしてください。",
++            "axGrantedLinux": "✓ アクセシビリティ (AT-SPI) 準備完了",
++            "axMissingLinux": "✗ アクセシビリティ (AT-SPI) 未準備",
++            "srGrantedLinux": "✓ 画面と入力 準備完了",
++            "srMissingLinux": "✗ 画面と入力 未準備"
+         },
+         "activityRecorder": {
+             "justNow": "たった今",
+diff --git a/desktop-native/internal/i18n/locales/ru.json b/desktop-native/internal/i18n/locales/ru.json
+index 1680e8e..102c89e 100644
+--- a/desktop-native/internal/i18n/locales/ru.json
++++ b/desktop-native/internal/i18n/locales/ru.json
+@@ -3178,7 +3178,18 @@
+             "revoke": "Отозвать",
+             "revokeTitle": "Отозвать одобрение?",
+             "revokeDesc1": "Alma больше не сможет управлять приложением ",
+-            "revokeDesc2": ", пока вы снова его не одобрите."
++            "revokeDesc2": ", пока вы снова его не одобрите.",
++            "descLinux1": "Позволяет Alma управлять приложениями Linux через AT-SPI, порталы и бэкенды композитора/X11 с помощью встроенного бинарника (",
++            "descLinux2": ").",
++            "helperPathMissingLinux": "(не найден — переустановите Alma с resources/computer-use/alma-computer-use)",
++            "accessibilityLinux": "Универсальный доступ (AT-SPI)",
++            "screenInputLinux": "Экран и ввод",
++            "setupDesktop": "Настроить рабочий стол",
++            "shellReloadHint": "Расширение GNOME Shell установлено — выйдите из сеанса и войдите снова один раз для активации.",
++            "axGrantedLinux": "✓ Универсальный доступ (AT-SPI) готов",
++            "axMissingLinux": "✗ Универсальный доступ (AT-SPI) не готов",
++            "srGrantedLinux": "✓ Экран и ввод готовы",
++            "srMissingLinux": "✗ Экран и ввод не готовы"
+         },
+         "activityRecorder": {
+             "justNow": "только что",
+diff --git a/desktop-native/internal/i18n/locales/zh.json b/desktop-native/internal/i18n/locales/zh.json
+index ff73ee7..6a56d48 100644
+--- a/desktop-native/internal/i18n/locales/zh.json
++++ b/desktop-native/internal/i18n/locales/zh.json
+@@ -3178,7 +3178,18 @@
+             "revoke": "撤销",
+             "revokeTitle": "撤销批准？",
+             "revokeDesc1": "Alma 将不再被允许操作 ",
+-            "revokeDesc2": " ，直到你再次批准。"
++            "revokeDesc2": " ，直到你再次批准。",
++            "descLinux1": "让 Alma 通过 AT-SPI、Portal 和合成器/X11 后端操作原生 Linux 桌面应用，使用内置 helper（",
++            "descLinux2": "）。",
++            "helperPathMissingLinux": "（未找到——请重新安装包含 resources/computer-use/alma-computer-use 的 Alma）",
++            "accessibilityLinux": "辅助功能 (AT-SPI)",
++            "screenInputLinux": "屏幕与输入",
++            "setupDesktop": "配置桌面环境",
++            "shellReloadHint": "已安装 GNOME Shell 扩展——请注销并重新登录一次以使其生效。",
++            "axGrantedLinux": "✓ 辅助功能 (AT-SPI) 已就绪",
++            "axMissingLinux": "✗ 辅助功能 (AT-SPI) 未就绪",
++            "srGrantedLinux": "✓ 屏幕与输入已就绪",
++            "srMissingLinux": "✗ 屏幕与输入未就绪"
+         },
+         "activityRecorder": {
+             "justNow": "刚刚",
+diff --git a/electron/herdr/cu-skill.ts b/electron/herdr/cu-skill.ts
+index e49de13..38c53dc 100644
+--- a/electron/herdr/cu-skill.ts
++++ b/electron/herdr/cu-skill.ts
+@@ -59,3 +59,63 @@ alma cu drag 100 200 400 200 --pid=4521
+ - Ask the user before anything that sends, buys, deletes or posts.
+ - \`alma cu help\` lists every verb.
+ `;
++
++export const CU_SKILL_LINUX = `---
++name: alma-computer-use
++description: "Operate the user's Linux desktop apps through Alma's computer-use helper: read an app's window (AT-SPI accessibility tree and a screenshot), click, type, press keys, scroll and drag. Uses background delivery first and reports honestly if Wayland requires focusing the window. Use it when the user asks you to do something in a desktop app (Dolphin, Files, Firefox, Calculator, Settings, a chat app) rather than in files or a terminal."
++allowed-tools:
++  - Bash
++---
++${MARKER}
++
++# Computer use through Alma (Linux)
++
++Alma's Linux helper (\`alma-computer-use\`, backed by \`computer-use-linux\`)
++drives desktop apps via AT-SPI, XDG portals, and KWin/GNOME Shell/wlroots/X11.
++Everything goes through \`alma cu\` (\`~/.local/bin/alma cu\` if \`alma\` is not
++found). Alma must be running.
++
++## Each turn
++
++1. \`alma cu get_app_state <app_id|pid>\` prints the window's elements with
++   full refs (\`e7-SNAPSHOT\`) and the path of a screenshot. Read the screenshot when the tree
++   is thin. For closed apps run \`alma cu launch_app <app_id>\` first.
++2. Copy the full ref including its snapshot suffix. Use pixels if there is no ref.
++
++\`\`\`bash
++alma cu list_apps                          # running apps, with desktop app_ids
++alma cu get_app_state org.kde.dolphin
++alma cu click e7-SNAPSHOT                  # --clicks=2 for a double click
++alma cu click --pixel 820 420 --pid=4521
++alma cu type e12-SNAPSHOT "hello"                   # replace a field's text (--append to add)
++alma cu type_text "hello" --pid=4521       # keystrokes into the focused field
++alma cu press_key ctrl+s --pid=4521
++alma cu scroll e3-SNAPSHOT down --pages=2
++alma cu set_value e9-SNAPSHOT 0.5          # sliders, steppers
++alma cu perform_secondary_action e4-SNAPSHOT # context menu
++alma cu drag 100 200 400 200 --pid=4521
++\`\`\`
++
++3. Call \`get_app_state\` again to see the result: refs go stale after an
++   action, so never reuse them across turns.
++
++## Rules
++
++- Prefer element refs (\`e7-SNAPSHOT\`) and \`set_value\` so actions stay in the
++  background. On Wayland compositors without background keyboard/pixel
++  injection for regular windows, the helper falls back to focused delivery and
++  reports \`focused_fallback\` / \`delivery_note\` — tell the user honestly when
++  focus moved.
++- Never call \`alma cu raise\` on your own initiative; use \`alma cu launch_app <app_id>\`
++  to start a closed app.
++- Missing AT-SPI or portal setup: run \`alma cu doctor\`, then \`alma cu grant\`
++  to enable AT-SPI and configure desktop window targeting (GNOME Wayland may
++  require one logout/login after installing its Shell extension; KDE Plasma
++  Wayland prompts once for RemoteDesktop portal consent).
++- Ask the user before anything that sends, buys, deletes or posts.
++- \`alma cu help\` lists every verb.
++`;
++
++export function cuSkillForPlatform(platform: string = process.platform): string {
++    return platform === 'linux' ? CU_SKILL_LINUX : CU_SKILL;
++}
+diff --git a/electron/herdr/index.ts b/electron/herdr/index.ts
+index 5825daf..ae7956e 100644
+--- a/electron/herdr/index.ts
++++ b/electron/herdr/index.ts
+@@ -104,7 +104,7 @@ import { PiLiveFollow, piSessionIdOf, readPiPidSession, syncPiLiveExtensions } f
+ import { SWARM_SKILL, SWARM_SKILL_NAME } from '../swarm/skill';
+ import { LEAD_SKILL, LEAD_SKILL_NAME } from '../lead/skill';
+ import { LEGION_SKILL, LEGION_SKILL_NAME } from '../legion/skill';
+-import { CU_SKILL, CU_SKILL_NAME } from './cu-skill';
++import { CU_SKILL_NAME, cuSkillForPlatform } from './cu-skill';
+ import { probeCodexNoDaemon } from './codex-no-daemon';
+ import {
+     HerdrTaskWatches,
+@@ -5455,14 +5455,14 @@ export function syncAgentSkills(on: boolean, dirs?: string[], off: readonly stri
+ }
+ 
+ function syncSkills(on: boolean, dirs: string[], off: readonly string[]): string[] {
+-    // alma-computer-use only where Alma's helper runs (macOS).
+-    const cu = process.platform === 'darwin';
++    // alma-computer-use where Alma's helper runs (macOS and Linux).
++    const cu = process.platform === 'darwin' || process.platform === 'linux';
+     const skills: [string, () => string[]][] = [
+         [SEND_SKILL_NAME, () => installSendSkill(dirs)],
+         [SWARM_SKILL_NAME, () => installManagedSkill(SWARM_SKILL_NAME, SWARM_SKILL, dirs)],
+         [LEAD_SKILL_NAME, () => installManagedSkill(LEAD_SKILL_NAME, LEAD_SKILL, dirs)],
+         [LEGION_SKILL_NAME, () => installManagedSkill(LEGION_SKILL_NAME, LEGION_SKILL, dirs)],
+-        [CU_SKILL_NAME, () => (cu ? installManagedSkill(CU_SKILL_NAME, CU_SKILL, dirs) : [])],
++        [CU_SKILL_NAME, () => (cu ? installManagedSkill(CU_SKILL_NAME, cuSkillForPlatform(), dirs) : [])],
+     ];
+     return skills.flatMap(([name, install]) => (on && !off.includes(name) ? install() : on && name === CU_SKILL_NAME && !cu ? [] : removeManagedSkill(name, dirs)));
+ }
+diff --git a/electron/mcp-servers/approval-target.test.ts b/electron/mcp-servers/approval-target.test.ts
+new file mode 100644
+index 0000000..16a8fc2
+--- /dev/null
++++ b/electron/mcp-servers/approval-target.test.ts
+@@ -0,0 +1,115 @@
++import { describe, expect, it, vi } from 'vitest';
++import { checkBundleApproval, TargetBundleTracker, type FetchLike } from './approval-target';
++
++describe('TargetBundleTracker', () => {
++    it('resolves bundle and pid from element ref recorded by get_app_state', () => {
++        const tracker = new TargetBundleTracker();
++        tracker.recordAppState(
++            { bundle: 'org.kde.kcalc' },
++            {
++                app: { bundle: 'org.kde.kcalc', pid: 4321 },
++                elements: [{ ref: 'e131', role: 'button', name: 'Two' }],
++            }
++        );
++
++        expect(tracker.resolve({ ref: 'e131' })).toEqual({
++            bundle: 'org.kde.kcalc',
++            pid: 4321,
++        });
++    });
++
++    it('resolves bundle from pid recorded by list_apps', () => {
++        const tracker = new TargetBundleTracker();
++        tracker.recordApps([
++            { bundle: 'org.kde.kcalc', pid: 4321, name: 'KCalc' },
++            { bundle: 'firefox', pid: 5555, name: 'Firefox' },
++        ]);
++
++        expect(tracker.resolve({ pid: 4321 })).toEqual({
++            bundle: 'org.kde.kcalc',
++            pid: 4321,
++        });
++    });
++
++    it('rejects conflicting or unknown action targets', () => {
++        const tracker = new TargetBundleTracker();
++        tracker.recordAppState(
++            { bundle: 'org.kde.kcalc' },
++            {
++                app: { bundle: 'org.kde.kcalc', pid: 4321 },
++                elements: [{ ref: 'e1' }],
++            }
++        );
++
++        expect(() => tracker.resolve({ bundle: 'org.kde.kate', ref: 'e1' })).toThrow();
++        expect(() => tracker.resolve({ bundle: 'org.kde.kate', pid: 4321 })).toThrow();
++        expect(() => tracker.resolve({ ref: 'e1', pid: 1234 })).toThrow();
++        expect(() => tracker.resolve({ ref: 'missing', bundle: 'org.kde.kate' })).toThrow();
++    });
++
++    it('normalizes trailing .desktop suffix across get_app_state, list_apps, and explicit args', () => {
++        const tracker = new TargetBundleTracker();
++        tracker.recordAppState(
++            { bundle: 'org.gnome.Calculator' },
++            {
++                app: { bundle: 'org.gnome.Calculator.desktop', pid: 2939 },
++                elements: [{ ref: 'e13', role: 'button', name: '2' }],
++            }
++        );
++
++        expect(tracker.resolve({ ref: 'e13' })).toEqual({
++            bundle: 'org.gnome.Calculator',
++            pid: 2939,
++        });
++        expect(tracker.resolve({ bundle: 'org.gnome.Calculator.desktop' })).toEqual({
++            bundle: 'org.gnome.Calculator',
++            pid: undefined,
++        });
++    });
++});
++
++describe('checkBundleApproval', () => {
++    it('does not authorize actions when the approval service fails', async () => {
++        for (const bundle of ['org.kde.kcalc', undefined]) {
++            await expect(checkBundleApproval('http://localhost', bundle, undefined, async () => {
++                throw new Error('offline');
++            })).rejects.toThrow();
++        }
++    });
++
++    it('blocks a revoked bundle when resolved from ref', async () => {
++        const fetchMock = vi.fn<FetchLike>(async url => {
++            expect(String(url)).toContain('/api/computer-use/check_approval?bundle=org.kde.kcalc');
++            return {
++                ok: true,
++                json: async () => ({ approved: false, strict_mode: true }),
++            };
++        });
++
++        const result = await checkBundleApproval('http://localhost:23001', 'org.kde.kcalc', undefined, fetchMock);
++        expect(result).toEqual({ approved: false, strictMode: true, autoApproved: false });
++    });
++
++    it('blocks untargeted mutations when strict-approval mode is enabled', async () => {
++        const fetchMock = vi.fn<FetchLike>(async url => {
++            expect(String(url)).toBe('http://localhost:23001/api/settings');
++            return {
++                ok: true,
++                json: async () => ({ computerUseStrictApproval: true }),
++            };
++        });
++
++        const result = await checkBundleApproval('http://localhost:23001', undefined, undefined, fetchMock);
++        expect(result).toEqual({ approved: false, strictMode: true, missingTarget: true });
++    });
++
++    it('allows untargeted mutations when strict-approval mode is disabled', async () => {
++        const fetchMock = vi.fn<FetchLike>(async () => ({
++            ok: true,
++            json: async () => ({ computerUseStrictApproval: false }),
++        }));
++
++        const result = await checkBundleApproval('http://localhost:23001', undefined, undefined, fetchMock);
++        expect(result).toEqual({ approved: true, strictMode: false });
++    });
++});
+diff --git a/electron/mcp-servers/approval-target.ts b/electron/mcp-servers/approval-target.ts
+new file mode 100644
+index 0000000..ebbd199
+--- /dev/null
++++ b/electron/mcp-servers/approval-target.ts
+@@ -0,0 +1,160 @@
++/**
++ * Target-bundle resolution and strict-approval helper for the Computer Use MCP server.
++ *
++ * Actions like `click({ ref: "e131" })` or `click({ x, y, pid })` frequently omit
++ * `bundle`. Without tracking which app owns each `ref` and `pid`, `gated()` saw
++ * `args.bundle === undefined` and bypassed strict per-app approval.
++ */
++
++export interface ApprovalResult {
++    approved: boolean;
++    strictMode: boolean;
++    autoApproved?: boolean;
++    missingTarget?: boolean;
++}
++
++export interface TargetArgs {
++    bundle?: string;
++    pid?: number;
++    ref?: string;
++}
++
++export interface ResolvedTarget {
++    bundle?: string;
++    pid?: number;
++}
++
++function nonEmptyString(v: unknown): string | undefined {
++    if (typeof v !== 'string') return undefined;
++    const trimmed = v.trim();
++    return trimmed.length > 0 ? trimmed : undefined;
++}
++
++function normalizeBundle(v: unknown): string | undefined {
++    const s = nonEmptyString(v);
++    if (!s) return undefined;
++    if (s.length > 8 && s.slice(-8).toLowerCase() === '.desktop') {
++        return s.slice(0, -8);
++    }
++    return s;
++}
++
++function positiveInt(v: unknown): number | undefined {
++    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : undefined;
++}
++
++export class TargetBundleTracker {
++    private refToBundle = new Map<string, string>();
++    private refToPid = new Map<string, number>();
++    private pidToBundle = new Map<number, string>();
++
++    recordApps(apps: unknown): void {
++        if (!Array.isArray(apps)) return;
++        this.pidToBundle.clear();
++        for (const item of apps) {
++            if (!item || typeof item !== 'object') continue;
++            const rec = item as Record<string, unknown>;
++            const pid = positiveInt(rec.pid);
++            const bundle = normalizeBundle(rec.bundle) ?? normalizeBundle(rec.id);
++            if (pid !== undefined && bundle) {
++                this.pidToBundle.set(pid, bundle);
++            }
++        }
++    }
++
++    recordLaunch(requestedBundle: string | undefined, res: unknown): void {
++        const rec = res && typeof res === 'object' ? (res as Record<string, unknown>) : undefined;
++        const app = rec?.app && typeof rec.app === 'object' ? (rec.app as Record<string, unknown>) : rec;
++        const bundle = normalizeBundle(app?.bundle) ?? normalizeBundle(requestedBundle);
++        const pid = positiveInt(app?.pid);
++        if (pid !== undefined && bundle) {
++            this.pidToBundle.set(pid, bundle);
++        }
++    }
++
++    recordAppState(req: { bundle?: string; pid?: number }, res: unknown): void {
++        if (!res || typeof res !== 'object') return;
++        const body = res as Record<string, unknown>;
++        const app = body.app && typeof body.app === 'object' ? (body.app as Record<string, unknown>) : undefined;
++
++        const bundle = normalizeBundle(app?.bundle) ?? normalizeBundle(req.bundle);
++        const pid = positiveInt(app?.pid) ?? positiveInt(req.pid);
++
++        if (bundle && pid !== undefined) {
++            this.pidToBundle.set(pid, bundle);
++        }
++
++        const elements = body.elements;
++        if (Array.isArray(elements)) {
++            if (process.platform === 'linux' && elements.length > 0) {
++                this.refToBundle.clear();
++                this.refToPid.clear();
++            }
++            for (const item of elements) {
++                if (!item || typeof item !== 'object') continue;
++                const el = item as Record<string, unknown>;
++                const ref = nonEmptyString(el.ref);
++                if (!ref) continue;
++                if (bundle) this.refToBundle.set(ref, bundle);
++                if (pid !== undefined) this.refToPid.set(ref, pid);
++            }
++        }
++    }
++
++    resolve(args: TargetArgs): ResolvedTarget {
++        const explicitBundle = normalizeBundle(args.bundle);
++        const ref = nonEmptyString(args.ref);
++        const explicitPid = positiveInt(args.pid);
++
++        const refBundle = ref ? this.refToBundle.get(ref) : undefined;
++        const refPid = ref ? this.refToPid.get(ref) : undefined;
++        if (ref && !refBundle && !refPid) throw new Error('ref_stale: call get_app_state again');
++        if (ref && explicitPid && explicitPid !== refPid) throw new Error('PID conflicts with element reference');
++        const pid = refPid ?? explicitPid;
++        const pidBundle = pid ? this.pidToBundle.get(pid) : undefined;
++        const bundle = refBundle ?? pidBundle ?? explicitBundle;
++        if ((explicitBundle && explicitBundle !== bundle) || (pidBundle && pidBundle !== bundle)) {
++            throw new Error('Bundle conflicts with element reference or PID');
++        }
++        if (ref && !refBundle && !pidBundle) throw new Error('Cannot verify element owner');
++        return { bundle, pid };
++    }
++}
++
++export type FetchLike = (input: string | URL) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
++
++/**
++ * Checks per-app approval against Alma's API.
++ * - When `bundle` is known, calls `/api/computer-use/check_approval?bundle=...`.
++ * - When `bundle` is unknown (e.g. untargeted pixel click), reads `/api/settings`
++ *   so strict-approval mode still blocks untargeted mutations instead of failing open,
++ *   without polluting `computer_use_app_approvals`.
++ */
++export async function checkBundleApproval(
++    apiBase: string,
++    bundle: string | undefined,
++    appName?: string,
++    fetchImpl: FetchLike = fetch
++): Promise<ApprovalResult> {
++    if (!bundle) {
++        const res = await fetchImpl(`${apiBase}/api/settings`);
++        if (!res.ok) throw new Error('Unable to verify Computer Use settings');
++        const settings = (await res.json()) as { computerUseStrictApproval?: boolean };
++        if (settings.computerUseStrictApproval === true) {
++            return { approved: false, strictMode: true, missingTarget: true };
++        }
++        return { approved: true, strictMode: false };
++    }
++
++    const url = new URL(`${apiBase}/api/computer-use/check_approval`);
++    url.searchParams.set('bundle', bundle);
++    if (appName) url.searchParams.set('app_name', appName);
++    const res = await fetchImpl(url.toString());
++    if (!res.ok) throw new Error('Unable to verify Computer Use approval');
++    const body = (await res.json()) as { approved?: boolean; strict_mode?: boolean; auto_approved?: boolean };
++    return {
++        approved: body.approved === true,
++        strictMode: body.strict_mode === true,
++        autoApproved: body.auto_approved === true,
++    };
++}
+diff --git a/electron/mcp-servers/computer-use-register.ts b/electron/mcp-servers/computer-use-register.ts
+index 235e809..a46d582 100644
+--- a/electron/mcp-servers/computer-use-register.ts
++++ b/electron/mcp-servers/computer-use-register.ts
+@@ -106,7 +106,7 @@ function resolveNodeCommand(): { command: string; prefixArgs: string[]; env?: Re
+ }
+ 
+ export function registerComputerUseMCPServer(): void {
+-    if (process.platform !== 'darwin') return; // computer-use is macOS-only
++    if (process.platform !== 'darwin' && process.platform !== 'linux') return;
+ 
+     const configFile = configPath();
+     let config: MCPConfig = { mcpServers: {} };
+diff --git a/electron/mcp-servers/computer-use.ts b/electron/mcp-servers/computer-use.ts
+index 4543fd1..0e5d949 100644
+--- a/electron/mcp-servers/computer-use.ts
++++ b/electron/mcp-servers/computer-use.ts
+@@ -35,6 +35,7 @@ import {
+     type SkyDirection,
+     type SkySelectionType,
+ } from './sky-compat';
++import { TargetBundleTracker, checkBundleApproval, type ApprovalResult } from './approval-target';
+ import { almaConfigDir, computerUseSocketDir } from '../tools/appDirs';
+ import { spawn, type ChildProcess } from 'node:child_process';
+ import { createConnection, type Socket } from 'node:net';
+@@ -76,32 +77,10 @@ function playbookFor(bundle: string | undefined): string | null {
+ // --------------------------------------------------------------------------
+ 
+ const ALMA_API = process.env.ALMA_API_URL || 'http://localhost:23001';
+-
+-interface ApprovalResult {
+-    approved: boolean;
+-    strictMode: boolean;
+-    autoApproved?: boolean;
+-}
++const targetTracker = new TargetBundleTracker();
+ 
+ async function checkApproval(bundle: string | undefined, appName?: string): Promise<ApprovalResult> {
+-    if (!bundle) return { approved: true, strictMode: false };
+-    try {
+-        const url = new URL(`${ALMA_API}/api/computer-use/check_approval`);
+-        url.searchParams.set('bundle', bundle);
+-        if (appName) url.searchParams.set('app_name', appName);
+-        const res = await fetch(url.toString());
+-        if (!res.ok) return { approved: true, strictMode: false };
+-        const body = (await res.json()) as { approved?: boolean; strict_mode?: boolean; auto_approved?: boolean };
+-        return {
+-            approved: body.approved === true,
+-            strictMode: body.strict_mode === true,
+-            autoApproved: body.auto_approved === true,
+-        };
+-    } catch {
+-        // Alma API unreachable — fall open; AX permissions remain the
+-        // outer line of defence.
+-        return { approved: true, strictMode: false };
+-    }
++    return checkBundleApproval(ALMA_API, bundle, appName);
+ }
+ 
+ /**
+@@ -129,6 +108,7 @@ async function notePipActivity(entry: { toolName: string; bundle?: string; pid?:
+ let focusGuardChecked = 0;
+ let focusGuardWarned = false;
+ async function focusGuardWarning(): Promise<string | null> {
++    if (process.platform !== 'darwin') return null;
+     const now = Date.now();
+     if (now - focusGuardChecked < 30_000) {
+         return focusGuardWarned ? FOCUS_GUARD_WARNING : null;
+@@ -169,18 +149,38 @@ async function logAction(entry: { toolName: string; bundleId?: string; pid?: num
+ }
+ 
+ /** Envelope for approval check + timing that every mutating tool wraps around its body. */
+-async function gated<Args extends { bundle?: string; pid?: number }>(
++async function gated<Args extends { bundle?: string; pid?: number; ref?: string }>(
+     toolName: string,
+     args: Args,
+     inner: () => Promise<{ content: CUContentPart[] }>
+ ): Promise<{ content: CUContentPart[] }> {
+-    const approval = await checkApproval(args.bundle);
++    if (!args.ref && typeof args.pid === 'number' && args.pid > 0) {
++        const listed = (await daemon.call('list_apps', {})) as { apps?: unknown[] };
++        if (!Array.isArray(listed.apps)) throw new Error('Cannot verify PID owner');
++        targetTracker.recordApps(listed.apps);
++        if (!targetTracker.resolve({ pid: args.pid }).bundle) throw new Error('Unknown PID owner');
++    }
++    const resolved = targetTracker.resolve(args);
++    const effectiveBundle = resolved.bundle;
++    const effectivePid = resolved.pid;
++
++    const approval = await checkApproval(effectiveBundle);
+     if (!approval.approved) {
++        if (!effectiveBundle) {
++            return {
++                content: [
++                    textBlock(
++                        `Alma cannot run ${toolName} without a target app/bundle while strict-approval mode is on. ` +
++                            `Pass "bundle" or call get_app_state first so Alma can verify per-app approval.`
++                    ),
++                ],
++            };
++        }
+         return {
+             content: [
+                 textBlock(
+-                    `Alma has not yet been approved to drive ${args.bundle}. ` +
+-                        `Ask the user to open Settings → Computer Use and approve "${args.bundle}", then retry. ` +
++                    `Alma has not yet been approved to drive ${effectiveBundle}. ` +
++                        `Ask the user to open Settings → Computer Use and approve "${effectiveBundle}", then retry. ` +
+                         `(Strict-approval mode is currently on.)`
+                 ),
+             ],
+@@ -190,11 +190,11 @@ async function gated<Args extends { bundle?: string; pid?: number }>(
+     // This MCP server talks to the Swift daemon over its Unix socket, NOT through
+     // Alma's Express routes — so a middleware there never sees real agent
+     // activity. This is the only choke point every mutating action passes.
+-    void notePipActivity({ toolName, bundle: args.bundle, pid: args.pid });
++    void notePipActivity({ toolName, bundle: effectiveBundle, pid: effectivePid });
+     const t0 = Date.now();
+     try {
+         const r = await inner();
+-        void logAction({ toolName, bundleId: args.bundle, pid: args.pid, args, durationMs: Date.now() - t0 });
++        void logAction({ toolName, bundleId: effectiveBundle, pid: effectivePid, args, durationMs: Date.now() - t0 });
+         // If the focus guard could not arm, this action may have pulled the
+         // user's frontmost window away. Say so in the result: the model is the
+         // only thing that can tell the user why their focus jumped, and silence
+@@ -205,8 +205,8 @@ async function gated<Args extends { bundle?: string; pid?: number }>(
+     } catch (e) {
+         void logAction({
+             toolName,
+-            bundleId: args.bundle,
+-            pid: args.pid,
++            bundleId: effectiveBundle,
++            pid: effectivePid,
+             args,
+             durationMs: Date.now() - t0,
+             errorCode: e instanceof Error ? e.message : String(e),
+@@ -222,13 +222,16 @@ async function gated<Args extends { bundle?: string; pid?: number }>(
+ // --------------------------------------------------------------------------
+ 
+ function resolveHelperBinary(): string | null {
+-    const override = process.env.ALMA_CU_HELPER;
++    const override = process.env.ALMA_CU_HELPER || process.env.ALMA_TEST_COMPUTER_USE_HELPER;
+     if (override && existsSync(override)) return override;
+ 
+     const candidates: string[] = [];
+-    const rel = path.join('Alma Computer Use.app', 'Contents', 'MacOS', 'AlmaComputerUse');
++    const isLinux = process.platform === 'linux';
++    const rel = isLinux
++        ? path.join('computer-use', 'alma-computer-use')
++        : path.join('Alma Computer Use.app', 'Contents', 'MacOS', 'AlmaComputerUse');
+ 
+-    // Packaged app (electron-builder copies to Contents/Resources/...)
++    // Packaged app (electron-builder / almapack copies to Resources/...)
+     const resources = process.env.ALMA_RESOURCES_PATH;
+     if (resources) {
+         candidates.push(path.join(resources, rel));
+@@ -239,11 +242,16 @@ function resolveHelperBinary(): string | null {
+         const self = process.argv[1] || '';
+         if (self) {
+             const dir = path.dirname(path.resolve(self));
+-            // Packaged: script in Contents/Resources/cli, helper at Contents/Resources/<rel>
++            // Packaged: script in Resources/cli, helper at Resources/<rel>
+             candidates.push(path.join(dir, '..', rel));
+-            candidates.push(path.join(dir, '..', 'computer-use', rel));
+-            candidates.push(path.join(dir, '..', '..', 'computer-use', rel));
+-            candidates.push(path.join(dir, '..', '..', '..', 'computer-use', rel));
++            if (isLinux) {
++                candidates.push(path.join(dir, '..', '..', 'resources', rel));
++                candidates.push(path.join(dir, '..', '..', '..', 'resources', rel));
++            } else {
++                candidates.push(path.join(dir, '..', 'computer-use', rel));
++                candidates.push(path.join(dir, '..', '..', 'computer-use', rel));
++                candidates.push(path.join(dir, '..', '..', '..', 'computer-use', rel));
++            }
+         }
+     } catch {
+         /* ignore */
+@@ -498,6 +506,14 @@ function textBlock(text: string): CUContentPart {
+     return { type: 'text', text };
+ }
+ 
++function formatDeliveryNote(res: unknown): string {
++    if (!res || typeof res !== 'object') return '';
++    const r = res as { focused_fallback?: boolean; delivery_note?: string };
++    if (r.delivery_note) return ` (${r.delivery_note})`;
++    if (r.focused_fallback) return ' (focused the target window because no background input route was available)';
++    return '';
++}
++
+ /** Build the MCP response content array: a text line + optional image. */
+ async function respond(summary: string, target: TargetRef | null): Promise<{ content: CUContentPart[] }> {
+     const content: CUContentPart[] = [textBlock(summary)];
+@@ -513,20 +529,33 @@ async function respond(summary: string, target: TargetRef | null): Promise<{ con
+ // MCP server + tools
+ // --------------------------------------------------------------------------
+ 
++const SERVER_INSTRUCTIONS =
++    process.platform === 'linux'
++        ? [
++              'Drive native Linux desktop apps via AT-SPI, XDG portals, and compositor/X11 backends (computer-use-linux).',
++              'Start every turn with `get_app_state <bundle|pid>` (where `bundle` is the desktop app_id, e.g. `org.kde.dolphin`, `firefox`) — it returns a screenshot + accessibility tree.',
++              'Subsequent action tools automatically return a fresh post-action screenshot so you can see the effect.',
++              'Copy the complete element ref including its snapshot suffix. Refresh stale refs with get_app_state. Use pixels when the tree is empty.',
++              'Background-first delivery: element clicks, set_value, and AT-SPI text entry stay in the background without stealing focus.',
++              'On Wayland compositors that do not expose background keyboard/pixel injection for regular windows, the helper automatically falls back to focused delivery and reports `focused_fallback` / `delivery_note` — surface this honestly to the user instead of pretending focus did not move.',
++              'Use `ctrl+s` / `ctrl+shift+t` style shortcuts on Linux.',
++          ].join(' ')
++        : [
++              'Drive native macOS apps via the Accessibility API and CGEvent.',
++              'Start every turn with `get_app_state <bundle|pid>` — it returns a',
++              'screenshot + AX tree. Subsequent action tools automatically return',
++              'a fresh post-action screenshot so you can see the effect.',
++              'Prefer element refs (e.g. "e7") when the AX tree has them; fall',
++              'back to pixel coordinates when elements is empty (Qt/custom apps).',
++              "HARD RULE: never take the user's foreground app, key window, or cursor — not even momentarily,",
++              'and never by bringing a window forward and putting it back. Every verb works on a background app; nothing here needs the foreground.',
++              'Never activate, raise, or otherwise front an app on your own initiative. If an action reports it could not be delivered, tell the user — do not reach for the foreground to force it through.',
++          ].join(' ');
++
+ const server = new McpServer(
+     { name: 'alma-computer-use', version: '1.0.0' },
+     {
+-        instructions: [
+-            'Drive native macOS apps via the Accessibility API and CGEvent.',
+-            'Start every turn with `get_app_state <bundle|pid>` — it returns a',
+-            'screenshot + AX tree. Subsequent action tools automatically return',
+-            'a fresh post-action screenshot so you can see the effect.',
+-            'Prefer element refs (e.g. "e7") when the AX tree has them; fall',
+-            'back to pixel coordinates when elements is empty (Qt/custom apps).',
+-            "HARD RULE: never take the user's foreground app, key window, or cursor — not even momentarily,",
+-            'and never by bringing a window forward and putting it back. Every verb works on a background app; nothing here needs the foreground.',
+-            'Never activate, raise, or otherwise front an app on your own initiative. If an action reports it could not be delivered, tell the user — do not reach for the foreground to force it through.',
+-        ].join(' '),
++        instructions: SERVER_INSTRUCTIONS,
+     }
+ );
+ 
+@@ -554,6 +583,7 @@ server.registerTool(
+     async (args, _extra) => {
+         return gated('launch_app', args, async () => {
+             const res = await daemon.call('launch_app', { bundle: args.bundle, activates: args.activates ?? false });
++            targetTracker.recordLaunch(args.bundle, res);
+             return { content: [textBlock(JSON.stringify(res, null, 2))] };
+         });
+     }
+@@ -578,6 +608,7 @@ server.registerTool(
+     },
+     async (args, _extra) => {
+         const res = (await daemon.call('list_apps', { days: posIntOr(args.days, 14) })) as { apps: unknown[] };
++        targetTracker.recordApps(res?.apps);
+         return { content: [textBlock(JSON.stringify(res, null, 2))] };
+     }
+ );
+@@ -601,20 +632,41 @@ server.registerTool(
+             'Pass `auto_launch: false` to disable.',
+         inputSchema: {
+             ...targetShape,
+-            depth: z.number().int().max(20).optional().describe('AX tree depth. Default 6.'),
++            depth: z
++                .number()
++                .int()
++                .max(64)
++                .optional()
++                .describe(process.platform === 'linux' ? 'AT-SPI tree depth (omit for backend default 32).' : 'AX tree depth. Default 6.'),
+             interactive_only: z.boolean().optional().describe('Limit to interactive elements. Default true.'),
+             screenshot_max_width: z.number().int().optional().describe('Downsample width for the screenshot (default 1280).'),
+             auto_launch: z.boolean().optional().describe('Auto-launch the app in the background if not running. Default true.'),
+         },
+     },
+     async (args, _extra) => {
++        if (
++            process.platform === 'linux' &&
++            args.bundle &&
++            args.auto_launch !== false &&
++            !posIntOr(args.pid, undefined) &&
++            !posIntOr(args.window_id, undefined) &&
++            args.depth !== 0
++        ) {
++            const denial = await ensureLinuxApp(args.bundle);
++            if (denial) return denial;
++        }
+         const res = (await daemon.call(
+             'get_app_state',
+             {
+                 bundle: args.bundle,
+                 pid: posIntOr(args.pid, undefined),
+                 window_id: typeof args.window_id === 'number' && args.window_id > 0 ? args.window_id : undefined,
+-                depth: typeof args.depth === 'number' && args.depth >= 0 ? Math.floor(args.depth) : 6,
++                depth:
++                    typeof args.depth === 'number' && args.depth >= 0
++                        ? Math.floor(args.depth)
++                        : process.platform === 'linux'
++                          ? undefined
++                          : 6,
+                 interactive_only: args.interactive_only ?? true,
+                 include_screenshot: true,
+                 screenshot_max_width: posIntOr(args.screenshot_max_width, 1280),
+@@ -627,6 +679,7 @@ server.registerTool(
+         } & Record<string, unknown>;
+ 
+         const content: CUContentPart[] = [];
++        targetTracker.recordAppState({ bundle: args.bundle, pid: posIntOr(args.pid, undefined) }, res);
+ 
+         // If we have a bundled playbook for this app, prepend it so the
+         // model gets app-specific guidance every turn without having to
+@@ -655,6 +708,28 @@ server.registerTool(
+     }
+ );
+ 
++// The Linux daemon keeps state reads side-effect free. Use the same approval
++// and logging path as launch_app, including when the app is already running.
++async function ensureLinuxApp(bundle: string) {
++    let allowed = false;
++    const result = await gated('launch_app', { bundle }, async () => {
++        await launchLinuxApp(bundle);
++        allowed = true;
++        return { content: [] };
++    });
++    return allowed ? undefined : result;
++}
++
++async function launchLinuxApp(bundle: string) {
++    try {
++        const res = await daemon.call('launch_app', { bundle, activates: false });
++        targetTracker.recordLaunch(bundle, res);
++    } catch (err) {
++        // AT-SPI-only apps may be running without a matching desktop entry.
++        if ((err as { code?: string }).code !== 'app_not_found') throw err;
++    }
++}
++
+ const clickInput = {
+     ref: z.string().optional().describe('Element ref from get_app_state (e.g. "e7"). Either ref or {x, y} is required.'),
+     x: z.number().optional().describe('X coordinate (screenshot pixel by default; see coord_space).'),
+@@ -696,8 +771,8 @@ server.registerTool(
+             } else {
+                 throw new Error('click requires either `ref` or both `x` and `y`');
+             }
+-            await daemon.call('click', payload);
+-            return respond(`click ok (${args.ref ?? `${args.x},${args.y}`})`, target);
++            const res = await daemon.call('click', payload);
++            return respond(`click ok (${args.ref ?? `${args.x},${args.y}`})${formatDeliveryNote(res)}`, target);
+         })
+ );
+ 
+@@ -785,14 +860,14 @@ server.registerTool(
+     async (args, _extra) =>
+         gated('type_text', args, async () => {
+             const target = normalizeTarget(args);
+-            await daemon.call('type_text', {
++            const res = await daemon.call('type_text', {
+                 text: args.text,
+                 ref: args.ref,
+                 input_method: args.input_method ?? 'auto',
+                 pid: target.pid,
+                 bundle: target.bundle,
+             });
+-            return respond(`typed ${args.text.length} chars`, target);
++            return respond(`typed ${args.text.length} chars${formatDeliveryNote(res)}`, target);
+         })
+ );
+ 
+@@ -835,7 +910,7 @@ server.registerTool(
+                     target
+                 );
+             }
+-            return respond(`pressed ${args.key} (key event sent; the app's reaction is not verified)`, target);
++            return respond(`pressed ${args.key} (key event sent; the app's reaction is not verified)${formatDeliveryNote(res)}`, target);
+         })
+ );
+ 
+@@ -853,13 +928,13 @@ server.registerTool(
+     async (args, _extra) =>
+         gated('scroll', args, async () => {
+             const target = normalizeTarget(args);
+-            await daemon.call('scroll', {
++            const res = await daemon.call('scroll', {
+                 ref: args.ref,
+                 direction: args.direction,
+                 pages: posIntOr(args.pages, 1),
+                 show_cursor: true,
+             });
+-            return respond(`scrolled ${args.direction} ×${posIntOr(args.pages, 1)}`, target);
++            return respond(`scrolled ${args.direction} ×${posIntOr(args.pages, 1)}${formatDeliveryNote(res)}`, target);
+         })
+ );
+ 
+@@ -937,7 +1012,9 @@ function skyRefFor(app: string, index: number): string {
+     if (!refs || index < 0 || index >= refs.length) {
+         throw new Error(`element_index ${index} is not valid for "${app}" — call sky_get_app_state first, then use an index from its text.`);
+     }
+-    return refs[index];
++    const ref = refs[index];
++    if (process.platform === 'linux') targetTracker.resolve({ bundle: app, ref });
++    return ref;
+ }
+ 
+ server.registerTool(
+@@ -948,6 +1025,7 @@ server.registerTool(
+     },
+     async () => {
+         const res = (await daemon.call('list_apps', {})) as { apps?: Array<Record<string, unknown>> };
++        targetTracker.recordApps(res?.apps);
+         const apps = (res.apps ?? []).map(a => ({
+             id: (a.bundle as string) || (a.name as string) || 'unknown',
+             displayName: a.name,
+@@ -978,6 +1056,7 @@ server.registerTool(
+             // the full tree whenever we hold no index assignment for this app —
+             // the model must always start from a complete picture, and only
+             // then start receiving deltas against it.
++            if (process.platform === 'linux') await launchLinuxApp(args.app);
+             const haveIndices = (skyIndexMap.get(args.app)?.length ?? 0) > 0;
+             const raw = (await daemon.call('get_app_state', {
+                 bundle: args.app,
+@@ -986,6 +1065,7 @@ server.registerTool(
+ 
+             const elements = (raw.elements as Array<Record<string, unknown>>) ?? [];
+             const bundle = ((raw.app as Record<string, unknown> | undefined)?.bundle as string) || args.app;
++            targetTracker.recordAppState({ bundle }, raw);
+             const instructions = playbookOnce.shouldSend(bundle) ? (playbookFor(bundle) ?? undefined) : undefined;
+             const diffNote =
+                 raw.elements_are_diff === true
+@@ -1026,16 +1106,17 @@ server.registerTool(
+     async args =>
+         gated('sky_click', { bundle: args.app }, async () => {
+             const button = normalizeMouseButton(args.mouse_button as SkyMouseButton | undefined);
++            let res: unknown;
+             if (typeof args.element_index === 'number') {
+-                await daemon.call('click', { ref: skyRefFor(args.app, args.element_index), button, click_count: args.click_count ?? 1 });
++                res = await daemon.call('click', { ref: skyRefFor(args.app, args.element_index), button, click_count: args.click_count ?? 1 });
+             } else if (typeof args.x === 'number' && typeof args.y === 'number') {
+                 // Codex coordinates are app-window screenshot space, which is
+                 // exactly what Alma's "screenshot" coord_space means.
+-                await daemon.call('click', { x: args.x, y: args.y, bundle: args.app, coord_space: 'screenshot', button, click_count: args.click_count ?? 1 });
++                res = await daemon.call('click', { x: args.x, y: args.y, bundle: args.app, coord_space: 'screenshot', button, click_count: args.click_count ?? 1 });
+             } else {
+                 throw new Error('sky_click needs element_index, or both x and y.');
+             }
+-            return respond('clicked', normalizeTarget({ bundle: args.app }));
++            return respond(`clicked${formatDeliveryNote(res)}`, normalizeTarget({ bundle: args.app }));
+         })
+ );
+ 
+@@ -1073,7 +1154,7 @@ server.registerTool(
+                     target
+                 );
+             }
+-            return respond(`pressed ${args.key} (key event sent; the app's reaction is not verified)`, target);
++            return respond(`pressed ${args.key} (key event sent; the app's reaction is not verified)${formatDeliveryNote(res)}`, target);
+         })
+ );
+ 
+@@ -1085,8 +1166,8 @@ server.registerTool(
+     },
+     async args =>
+         gated('sky_type_text', { bundle: args.app }, async () => {
+-            await daemon.call('type_text', { text: args.text, bundle: args.app });
+-            return respond(`typed ${args.text.length} chars`, normalizeTarget({ bundle: args.app }));
++            const res = await daemon.call('type_text', { text: args.text, bundle: args.app });
++            return respond(`typed ${args.text.length} chars${formatDeliveryNote(res)}`, normalizeTarget({ bundle: args.app }));
+         })
+ );
+ 
+@@ -1103,12 +1184,12 @@ server.registerTool(
+     },
+     async args =>
+         gated('sky_scroll', { bundle: args.app }, async () => {
+-            await daemon.call('scroll', {
++            const res = await daemon.call('scroll', {
+                 ref: skyRefFor(args.app, args.element_index),
+                 direction: normalizeDirection(args.direction as SkyDirection),
+                 pages: args.pages ?? 1,
+             });
+-            return respond('scrolled', normalizeTarget({ bundle: args.app }));
++            return respond(`scrolled${formatDeliveryNote(res)}`, normalizeTarget({ bundle: args.app }));
+         })
+ );
+ 
+diff --git a/electron/skills/bundled/computer-use/SKILL.md b/electron/skills/bundled/computer-use/SKILL.md
+index cc47690..2b0ba77 100644
+--- a/electron/skills/bundled/computer-use/SKILL.md
++++ b/electron/skills/bundled/computer-use/SKILL.md
+@@ -1,25 +1,27 @@
+ ---
+ name: computer-use
+-description: macOS desktop automation — click, right-click, type, key combos, scroll, drag, and screenshot other apps (Notes, Music, Notion, Slack, 网易云音乐…). Works on apps with rich AX trees AND apps that expose no AX (Qt, custom-drawn, AX-disabled) by falling back to pixel-coordinate CGEvent dispatch. Use when the user asks Alma to interact with a native Mac app. Not for web pages (use the `browser` skill for those).
++description: Desktop automation on macOS and Linux — click, right-click, type, key combos, scroll, drag, and screenshot other apps (Notes, Music, Notion, Dolphin, Firefox, Calculator…). Works on apps with rich accessibility trees (macOS AX / Linux AT-SPI) AND apps that expose no AX (Qt, custom-drawn) by falling back to pixel coordinates. Use when the user asks Alma to interact with a native desktop app. Not for web pages (use the `browser` skill for those).
+ allowed-tools:
+   - Bash
+   - Read
+-description-zh: "操作 Mac 上的其他应用：点击、输入、快捷键、滚动、拖拽和截图，不适用于网页"
+-description-ja: "Mac の他のアプリを操作：クリック、入力、キー操作、スクロール、ドラッグ、スクリーンショット（Web ページ以外）"
++description-zh: "操作 macOS / Linux 上的其他桌面应用：点击、输入、快捷键、滚动、拖拽和截图，不适用于网页"
++description-ja: "macOS / Linux の他のデスクトップアプリを操作：クリック、入力、キー操作、スクロール、ドラッグ、スクリーンショット（Web ページ以外）"
+ ---
+ 
+-# Computer Use Skill (macOS)
++# Computer Use Skill (macOS & Linux)
+ 
+-Drives native macOS apps through two complementary paths:
++Drives native desktop apps on **macOS** (AX + CGEvent) and **Linux** (AT-SPI + XDG Portals + KWin/GNOME Shell/wlroots/X11 via `computer-use-linux`):
+ 
+-1. **Accessibility API** (`AXUIElementPerformAction`) — when the app exposes a
+-   usable AX tree, we act on structured element refs. Tight token budget, no
+-   cursor movement, no focus steal.
+-2. **CGEvent physical dispatch** (mouse/keyboard at screen coordinates,
+-   routed via `CGEventPostToPid`) — when AX is empty/sparse, or you need a
+-   double-click, right-click, drag, or modifier key combo. Posted to the
+-   target pid so events land without requiring the window to become
+-   frontmost.
++1. **Accessibility API** (`AXUIElementPerformAction` on macOS, **AT-SPI** on Linux) — when the app exposes a usable tree, we act on structured element refs. Tight token budget, no cursor movement, no focus steal.
++2. **Physical / coordinate dispatch** (`CGEventPostToPid` on macOS, compositor/portal/X11 input on Linux) — when the accessibility tree is empty/sparse, or you need a double-click, right-click, drag, or modifier key combo.
++
++## Linux notes (KDE Plasma, GNOME Wayland, wlroots, X11)
++
++- Use the complete ref from the latest tree, including its snapshot suffix. Refresh after `ref_stale`. The Linux CLI requires `alma cu launch_app <app_id>` for closed apps. MCP auto-launch checks per-app approval first.
++- **App identifiers (`bundle`)**: on Linux, `bundle` is the desktop `app_id` / WM class (e.g. `org.kde.dolphin`, `firefox`, `org.gnome.Calculator`, `code`). Run `list_apps` first to see exact IDs and PIDs.
++- **Shortcuts**: use `ctrl+s`, `ctrl+shift+t`, `ctrl+l`, `alt+f4` on Linux instead of macOS `cmd+…`.
++- **Setup & permissions**: run `alma cu doctor` to inspect session type, desktop, backends, and blockers, and `alma cu grant` (or Settings → Computer Use → **Setup desktop**) to enable AT-SPI and install the GNOME Shell window-targeting extension on GNOME Wayland (GNOME may ask for one logout/login if `requires_shell_reload` is reported). On KDE Plasma Wayland, the first portal pointer/keyboard action triggers KDE's RemoteDesktop consent dialog once.
++- **Focus behavior (background-first with honest fallback)**: element clicks (`click` by ref), `set_value`, and AT-SPI `type_text` stay in the background without stealing focus. On Wayland compositors without arbitrary background keyboard/pixel injection for regular windows, the Linux helper tries background delivery first and automatically falls back to focused delivery, attaching `focused_fallback: true` and `delivery_note` — surface that note honestly to the user.
+ 
+ ## ABSOLUTE RULE: never steal the user's focus
+ 
+@@ -240,7 +242,7 @@ and extended for Chinese apps:
+     `kCGEventSourceUserData` (rare).
+   - Privileged system UI (Touch ID, some System Settings panes) — macOS
+     blocks synthetic input there by design.
+-  - Windows and Linux — the helper returns `unsupported_platform`. Use
++  - Windows — the helper returns `unsupported_platform`. Use
+     the `browser` skill there.
+ 
+ ## Troubleshooting
+diff --git a/electron/skills/skillsManager.platform.test.ts b/electron/skills/skillsManager.platform.test.ts
+index c0447ba..2809d09 100644
+--- a/electron/skills/skillsManager.platform.test.ts
++++ b/electron/skills/skillsManager.platform.test.ts
+@@ -8,9 +8,8 @@ describe('platformSkillOffered', () => {
+     it('holds voice back on an Intel Mac', () => {
+         expect(platformSkillOffered('darwin', 'x64')).toEqual({ screenshot: true, 'computer-use': true, voice: false });
+     });
+-    it('offers none of them on Windows or Linux', () => {
+-        for (const p of ['win32', 'linux']) {
+-            expect(platformSkillOffered(p, 'x64')).toEqual({ screenshot: false, 'computer-use': false, voice: false });
+-        }
++    it('offers computer-use on Linux and none of them on Windows', () => {
++        expect(platformSkillOffered('linux', 'x64')).toEqual({ screenshot: false, 'computer-use': true, voice: false });
++        expect(platformSkillOffered('win32', 'x64')).toEqual({ screenshot: false, 'computer-use': false, voice: false });
+     });
+ });
+diff --git a/electron/skills/skillsManager.ts b/electron/skills/skillsManager.ts
+index eaaff91..fcc5fac 100644
+--- a/electron/skills/skillsManager.ts
++++ b/electron/skills/skillsManager.ts
+@@ -154,7 +154,7 @@ function newestBundledState(states: Map<string, SkillDBState>, skill: { id: stri
+  */
+ export function platformSkillOffered(platform: string, arch: string): Record<string, boolean> {
+     const mac = platform === 'darwin';
+-    return { screenshot: mac, 'computer-use': mac, voice: mac && arch === 'arm64' };
++    return { screenshot: mac, 'computer-use': mac || platform === 'linux', voice: mac && arch === 'arm64' };
+ }
+ 
+ /** Skills that hand the work to other agents; a Task subagent is not offered them (subagentSplit). */
+diff --git a/electron/tools/computerUseManager.ts b/electron/tools/computerUseManager.ts
+index b238757..739dc66 100644
+--- a/electron/tools/computerUseManager.ts
++++ b/electron/tools/computerUseManager.ts
+@@ -75,18 +75,33 @@ function resolveHelperBinary(): string | null {
+ 
+     // Contract tests stand a fake daemon in for the helper.
+     if (process.env.ALMA_TEST_COMPUTER_USE_HELPER) candidates.push(process.env.ALMA_TEST_COMPUTER_USE_HELPER);
++    if (process.env.ALMA_CU_HELPER) candidates.push(process.env.ALMA_CU_HELPER);
+ 
+-    // Packaged app (electron-builder copies to Contents/Resources/...)
++    const isLinux = process.platform === 'linux';
++    const rel = isLinux
++        ? path.join('computer-use', 'alma-computer-use')
++        : path.join('Alma Computer Use.app', 'Contents', 'MacOS', 'AlmaComputerUse');
++
++    // Packaged app (electron-builder / almapack copies to Resources/...)
+     if (process.resourcesPath) {
+-        candidates.push(path.join(process.resourcesPath, 'Alma Computer Use.app', 'Contents', 'MacOS', 'AlmaComputerUse'));
++        candidates.push(path.join(process.resourcesPath, rel));
+     }
+ 
+     // Dev — starting from this file's location, walk up to the repo root.
+     try {
+         const selfDir = path.dirname(fileURLToPath(import.meta.url));
+-        const devCandidates = [path.join(selfDir, '..', '..', 'computer-use'), path.join(selfDir, '..', '..', '..', 'computer-use')];
+-        for (const base of devCandidates) {
+-            candidates.push(path.join(base, 'Alma Computer Use.app', 'Contents', 'MacOS', 'AlmaComputerUse'));
++        if (isLinux) {
++            candidates.push(
++                path.join(selfDir, '..', '..', 'resources', rel),
++                path.join(selfDir, '..', '..', '..', 'resources', rel),
++                path.join(selfDir, '..', '..', rel),
++                path.join(selfDir, '..', '..', '..', rel)
++            );
++        } else {
++            const devCandidates = [path.join(selfDir, '..', '..', 'computer-use'), path.join(selfDir, '..', '..', '..', 'computer-use')];
++            for (const base of devCandidates) {
++                candidates.push(path.join(base, rel));
++            }
+         }
+     } catch {
+         // fileURLToPath can throw in some bundling scenarios; ignore.
+@@ -95,10 +110,16 @@ function resolveHelperBinary(): string | null {
+     // Dev fallback via Electron's app root (mirrors skillsManager).
+     try {
+         const appRoot = app.getAppPath();
+-        candidates.push(
+-            path.join(appRoot, 'computer-use', 'Alma Computer Use.app', 'Contents', 'MacOS', 'AlmaComputerUse'),
+-            path.join(appRoot, '..', 'computer-use', 'Alma Computer Use.app', 'Contents', 'MacOS', 'AlmaComputerUse')
+-        );
++        if (isLinux) {
++            candidates.push(
++                path.join(appRoot, 'resources', rel),
++                path.join(appRoot, '..', 'resources', rel),
++                path.join(appRoot, rel),
++                path.join(appRoot, '..', rel)
++            );
++        } else {
++            candidates.push(path.join(appRoot, 'computer-use', rel), path.join(appRoot, '..', 'computer-use', rel));
++        }
+     } catch {
+         /* app not ready yet during module import */
+     }
+@@ -348,7 +369,7 @@ class ComputerUseManager {
+     // -------- Public API --------
+ 
+     isAvailable(): boolean {
+-        return process.platform === 'darwin' && resolveHelperBinary() !== null;
++        return (process.platform === 'darwin' || process.platform === 'linux') && resolveHelperBinary() !== null;
+     }
+ 
+     helperPath(): string | null {
+@@ -712,14 +733,14 @@ class ComputerUseManager {
+     // -------- Internal --------
+ 
+     private async call(cmd: Cmd, args: object = {}, timeoutMs = REQUEST_TIMEOUT_MS, signal?: AbortSignal): Promise<unknown> {
+-        if (process.platform !== 'darwin') {
++        if (process.platform !== 'darwin' && process.platform !== 'linux') {
+             throw new ComputerUseError({
+                 code: 'unsupported_platform',
+                 // A web page here (a cloud desktop or video stream drawn in a
+                 // canvas too) takes the built-in browser's trusted mouse and
+                 // keys instead (Discord: Hileb).
+                 message:
+-                    'computer-use is macOS only (v1). For a web page, including a remote desktop or video stream shown in one, open it in the built-in browser and use its mouse and keys: `alma iab screenshot`, then `alma iab cua click <x> <y>`, `alma iab cua type <text>`, `alma iab cua keypress <key[+key]>` (see the browser skill).',
++                    'computer-use is supported on macOS and Linux only. For a web page, including a remote desktop or video stream shown in one, open it in the built-in browser and use its mouse and keys: `alma iab screenshot`, then `alma iab cua click <x> <y>`, `alma iab cua type <text>`, `alma iab cua keypress <key[+key]>` (see the browser skill).',
+             });
+         }
+         await this.ensureConnected();
+@@ -747,7 +768,7 @@ class ComputerUseManager {
+      * daemon; a lane that can't open falls back to it.
+      */
+     private async callLane(name: Lane, cmd: Cmd, args: object, timeoutMs = REQUEST_TIMEOUT_MS, signal?: AbortSignal): Promise<unknown> {
+-        if (process.platform !== 'darwin') return this.call(cmd, args, timeoutMs, signal);
++        if (process.platform !== 'darwin' && process.platform !== 'linux') return this.call(cmd, args, timeoutMs, signal);
+         await this.ensureConnected();
+         const lane = await this.ensureLane(name).catch(() => null);
+         if (!lane) return this.send(cmd, args, timeoutMs, signal);
+diff --git a/server-go/internal/computeruse/driver.go b/server-go/internal/computeruse/driver.go
+index e472405..75c3f3c 100644
+--- a/server-go/internal/computeruse/driver.go
++++ b/server-go/internal/computeruse/driver.go
+@@ -47,6 +47,11 @@ func (d *Driver) goos() string {
+ 	return runtime.GOOS
+ }
+ 
++func (d *Driver) supported() bool {
++	g := d.goos()
++	return g == "darwin" || g == "linux"
++}
++
+ // nodePlatform is process.platform.
+ func nodePlatform(goos string) string {
+ 	switch goos {
+@@ -195,7 +200,7 @@ func (d *Driver) status(w http.ResponseWriter, r *http.Request, _ []byte, _ bool
+ 		return httpx.ErrDefer
+ 	}
+ 	o := jsonx.NewObject()
+-	o.Set("available", d.goos() == "darwin" && info.HelperPath != nil)
++	o.Set("available", d.supported() && info.HelperPath != nil)
+ 	if info.HelperPath != nil {
+ 		o.Set("helper_path", *info.HelperPath)
+ 	} else {
+@@ -268,7 +273,7 @@ const UnsupportedPlatformMessage = "computer-use is macOS only (v1). For a web p
+ // call is computerUseManager.call: deferred=true (nothing was sent) when the
+ // bridge to Node fails.
+ func (d *Driver) call(ctx context.Context, cmd string, args any, timeout time.Duration) (result, bool) {
+-	if d.goos() != "darwin" {
++	if !d.supported() {
+ 		return result{err: newCUError("unsupported_platform", UnsupportedPlatformMessage)}, false
+ 	}
+ 	c, res, deferred := d.connect(ctx)
+diff --git a/server-go/internal/computeruse/driver_test.go b/server-go/internal/computeruse/driver_test.go
+index 1783269..e129e82 100644
+--- a/server-go/internal/computeruse/driver_test.go
++++ b/server-go/internal/computeruse/driver_test.go
+@@ -198,12 +198,17 @@ func TestB69Activity(t *testing.T) {
+ 	if g := strings.Join(h.notes, " "); g != `{"threadId":"t1","bundle":"com.x","pid":3} {} {"threadId":5}` {
+ 		t.Fatal(g)
+ 	}
+-	// Unsupported platform: the middleware still runs.
++	// Linux is supported alongside macOS.
+ 	h.d.GOOS = "linux"
++	if code, got := h.do(t, "POST", "/api/computer-use/raise", `{}`); code != 200 || got != `{"cmd":"raise","args":{}}` {
++		t.Fatal(code, got)
++	}
++	// Unsupported platform (Windows): the middleware still runs.
++	h.d.GOOS = "windows"
+ 	if code, got := h.do(t, "POST", "/api/computer-use/raise", `{}`); code != 400 || !strings.HasPrefix(got, `{"error":"computer-use is macOS only (v1). For a web page`) {
+ 		t.Fatal(code, got)
+ 	}
+-	if len(h.notes) != 4 {
++	if len(h.notes) != 5 {
+ 		t.Fatal(h.notes)
+ 	}
+ }
+@@ -308,6 +313,10 @@ func TestB69StatusShutdown(t *testing.T) {
+ 	if code, got := h.do(t, "GET", "/api/computer-use/status", ""); code != 200 || got != `{"available":true,"helper_path":"/h/AlmaComputerUse","platform":"darwin"}` {
+ 		t.Fatal(code, got)
+ 	}
++	h.d.GOOS = "linux"
++	if code, got := h.do(t, "GET", "/api/computer-use/status", ""); code != 200 || got != `{"available":true,"helper_path":"/h/AlmaComputerUse","platform":"linux"}` {
++		t.Fatal(code, got)
++	}
+ 	h.d.GOOS = "windows"
+ 	h.info.HelperPath = nil
+ 	if _, got := h.do(t, "GET", "/api/computer-use/status", ""); got != `{"available":false,"helper_path":null,"platform":"win32"}` {
+diff --git a/server-go/internal/herdr/skillinstall.go b/server-go/internal/herdr/skillinstall.go
+index 22610db..9db2910 100644
+--- a/server-go/internal/herdr/skillinstall.go
++++ b/server-go/internal/herdr/skillinstall.go
+@@ -36,9 +36,21 @@ const LegionSkillName = "alma-legion"
+ // ComputerUseSkillName is CU_SKILL_NAME (electron/herdr/cu-skill.ts).
+ const ComputerUseSkillName = "alma-computer-use"
+ 
+-// ComputerUseSkillOn: alma-computer-use goes only where Alma's helper runs
+-// (cu-skill.ts, process.platform === 'darwin'). A variable for the tests.
+-var ComputerUseSkillOn = runtime.GOOS == "darwin"
++// ComputerUseSkillOn: alma-computer-use goes where Alma's helper runs
++// (cu-skill.ts, darwin and linux). A variable for the tests.
++var ComputerUseSkillOn = runtime.GOOS == "darwin" || runtime.GOOS == "linux"
++
++// computerUseSkillGOOS selects the platform text for alma-computer-use. A
++// variable for the tests.
++var computerUseSkillGOOS = runtime.GOOS
++
++// ComputerUseSkillFor returns the managed alma-computer-use skill text for goos.
++func ComputerUseSkillFor(goos string) string {
++	if goos == "linux" {
++		return ComputerUseSkillLinux
++	}
++	return ComputerUseSkill
++}
+ 
+ // Marker is send-skill.ts MARKER: a copy without it is the user's own.
+ const Marker = "<!-- alma-managed-skill: Alma keeps this file up to date. Edit a copy under another name to keep your changes. -->"
+@@ -219,7 +231,7 @@ func InstallManagedSkill(name, text string, dirs []string) []string {
+ func bootSkills() [][2]string {
+ 	s := [][2]string{{SendSkillName, SendSkill}, {SwarmSkillName, SwarmSkill}, {LeadSkillName, LeadSkill}, {LegionSkillName, LegionSkill}}
+ 	if ComputerUseSkillOn {
+-		s = append(s, [2]string{ComputerUseSkillName, ComputerUseSkill})
++		s = append(s, [2]string{ComputerUseSkillName, ComputerUseSkillFor(computerUseSkillGOOS)})
+ 	}
+ 	return s
+ }
+@@ -890,3 +902,59 @@ const ComputerUseSkill = "---\n" +
+ 	"  Accessibility (and Screen & System Audio Recording for screenshots).\n" +
+ 	"- Ask the user before anything that sends, buys, deletes or posts.\n" +
+ 	"- `alma cu help` lists every verb.\n"
++
++// ComputerUseSkillLinux is cu-skill.ts CU_SKILL_LINUX.
++const ComputerUseSkillLinux = "---\n" +
++	"name: alma-computer-use\n" +
++	"description: \"Operate the user's Linux desktop apps through Alma's computer-use helper: read an app's window (AT-SPI accessibility tree and a screenshot), click, type, press keys, scroll and drag. Uses background delivery first and reports honestly if Wayland requires focusing the window. Use it when the user asks you to do something in a desktop app (Dolphin, Files, Firefox, Calculator, Settings, a chat app) rather than in files or a terminal.\"\n" +
++	"allowed-tools:\n" +
++	"  - Bash\n" +
++	"---\n" +
++	"<!-- alma-managed-skill: Alma keeps this file up to date. Edit a copy under another name to keep your changes. -->\n" +
++	"\n" +
++	"# Computer use through Alma (Linux)\n" +
++	"\n" +
++	"Alma's Linux helper (`alma-computer-use`, backed by `computer-use-linux`)\n" +
++	"drives desktop apps via AT-SPI, XDG portals, and KWin/GNOME Shell/wlroots/X11.\n" +
++	"Everything goes through `alma cu` (`~/.local/bin/alma cu` if `alma` is not\n" +
++	"found). Alma must be running.\n" +
++	"\n" +
++	"## Each turn\n" +
++	"\n" +
++	"1. `alma cu get_app_state <app_id|pid>` prints the window's elements with\n" +
++	"   full refs (`e7-SNAPSHOT`) and the path of a screenshot. Read the screenshot when the tree\n" +
++	"   is thin. For closed apps run `alma cu launch_app <app_id>` first.\n" +
++	"2. Copy the full ref including its snapshot suffix. Use pixels if there is no ref.\n" +
++	"\n" +
++	"```bash\n" +
++	"alma cu list_apps                          # running apps, with desktop app_ids\n" +
++	"alma cu get_app_state org.kde.dolphin\n" +
++	"alma cu click e7-SNAPSHOT                  # --clicks=2 for a double click\n" +
++	"alma cu click --pixel 820 420 --pid=4521\n" +
++	"alma cu type e12-SNAPSHOT \"hello\"                   # replace a field's text (--append to add)\n" +
++	"alma cu type_text \"hello\" --pid=4521       # keystrokes into the focused field\n" +
++	"alma cu press_key ctrl+s --pid=4521\n" +
++	"alma cu scroll e3-SNAPSHOT down --pages=2\n" +
++	"alma cu set_value e9-SNAPSHOT 0.5          # sliders, steppers\n" +
++	"alma cu perform_secondary_action e4-SNAPSHOT # context menu\n" +
++	"alma cu drag 100 200 400 200 --pid=4521\n" +
++	"```\n" +
++	"\n" +
++	"3. Call `get_app_state` again to see the result: refs go stale after an\n" +
++	"   action, so never reuse them across turns.\n" +
++	"\n" +
++	"## Rules\n" +
++	"\n" +
++	"- Prefer element refs (`e7-SNAPSHOT`) and `set_value` so actions stay in the\n" +
++	"  background. On Wayland compositors without background keyboard/pixel\n" +
++	"  injection for regular windows, the helper falls back to focused delivery and\n" +
++	"  reports `focused_fallback` / `delivery_note` — tell the user honestly when\n" +
++	"  focus moved.\n" +
++	"- Never call `alma cu raise` on your own initiative; use `alma cu launch_app <app_id>`\n" +
++	"  to start a closed app.\n" +
++	"- Missing AT-SPI or portal setup: run `alma cu doctor`, then `alma cu grant`\n" +
++	"  to enable AT-SPI and configure desktop window targeting (GNOME Wayland may\n" +
++	"  require one logout/login after installing its Shell extension; KDE Plasma\n" +
++	"  Wayland prompts once for RemoteDesktop portal consent).\n" +
++	"- Ask the user before anything that sends, buys, deletes or posts.\n" +
++	"- `alma cu help` lists every verb.\n"
+diff --git a/server-go/internal/herdr/skillinstall_test.go b/server-go/internal/herdr/skillinstall_test.go
+index 8c47e85..c77f84e 100644
+--- a/server-go/internal/herdr/skillinstall_test.go
++++ b/server-go/internal/herdr/skillinstall_test.go
+@@ -117,6 +117,9 @@ func TestSkillTextsMirrorNode(t *testing.T) {
+ 	if got := tsTemplate(t, filepath.Join(root, "herdr", "cu-skill.ts"), "CU_SKILL", subs); got != ComputerUseSkill {
+ 		t.Errorf("ComputerUseSkill differs from CU_SKILL:\n%s", firstDiff(got, ComputerUseSkill))
+ 	}
++	if got := tsTemplate(t, filepath.Join(root, "herdr", "cu-skill.ts"), "CU_SKILL_LINUX", subs); got != ComputerUseSkillLinux {
++		t.Errorf("ComputerUseSkillLinux differs from CU_SKILL_LINUX:\n%s", firstDiff(got, ComputerUseSkillLinux))
++	}
+ 	// agentSkillDirs' folders, in its order.
+ 	for _, want := range []string{
+ 		"add(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills');",
+@@ -442,6 +445,10 @@ func TestComputerUseSkill(t *testing.T) {
+ 		t.Fatal("written where Alma's helper does not run")
+ 	}
+ 	cuSkill(t, true)
++	wasGOOS := computerUseSkillGOOS
++	t.Cleanup(func() { computerUseSkillGOOS = wasGOOS })
++
++	computerUseSkillGOOS = "darwin"
+ 	SyncAgentSkills(true, nil, dirs)
+ 	if b, _ := os.ReadFile(file); string(b) != ComputerUseSkill {
+ 		t.Fatal("not written on a Mac")
+@@ -449,6 +456,16 @@ func TestComputerUseSkill(t *testing.T) {
+ 	if p := BootSkillsPending(h, func(string) string { return "" }, nil); len(p) != 0 {
+ 		t.Fatal("pending after install:", p)
+ 	}
++
++	computerUseSkillGOOS = "linux"
++	SyncAgentSkills(true, nil, dirs)
++	if b, _ := os.ReadFile(file); string(b) != ComputerUseSkillLinux {
++		t.Fatal("not updated for Linux")
++	}
++	if p := BootSkillsPending(h, func(string) string { return "" }, nil); len(p) != 0 {
++		t.Fatal("pending after Linux install:", p)
++	}
++
+ 	SyncAgentSkills(false, nil, dirs)
+ 	if _, err := os.Stat(file); err == nil {
+ 		t.Fatal("left after turning the skills off")
+diff --git a/server-go/internal/server/g22_paths.go b/server-go/internal/server/g22_paths.go
+index 66455ea..b141faf 100644
+--- a/server-go/internal/server/g22_paths.go
++++ b/server-go/internal/server/g22_paths.go
+@@ -14,9 +14,11 @@ import (
+ 	"context"
+ 	"os"
+ 	"path/filepath"
++	"runtime"
+ 	"time"
+ 
+ 	"github.com/yetone/alma/server-go/internal/nodebridge"
++	"github.com/yetone/alma/server-go/internal/skills"
+ )
+ 
+ // existsSync is fs.existsSync: stat follows links, any error is false.
+@@ -66,18 +68,33 @@ func (s *Server) idleHelperPath() (*string, bool) {
+ 	return s.helperPathCandidates()
+ }
+ 
+-// helperPathCandidates is resolveHelperBinary's search (G24: the recorder
+-// Go runs asks for it with Node up too).
+-func (s *Server) helperPathCandidates() (*string, bool) {
+-	p, getenv, ok := s.nodePathsOS() // G303: Windows too
+-	if !ok {
+-		return nil, false
+-	}
+-	const tail = "Alma Computer Use.app/Contents/MacOS/AlmaComputerUse"
++// helperCandidatesFor builds the ordered list of Computer Use helper binary
++// paths for goos (darwin or linux).
++func helperCandidatesFor(goos string, p skills.NodePaths, getenv func(string) string) []string {
+ 	var candidates []string
+ 	if v := getenv("ALMA_TEST_COMPUTER_USE_HELPER"); v != "" {
+ 		candidates = append(candidates, v)
+ 	}
++	if v := getenv("ALMA_CU_HELPER"); v != "" {
++		candidates = append(candidates, v)
++	}
++	if goos == "linux" {
++		tail := filepath.Join("computer-use", "alma-computer-use")
++		if p.ResourcesPath != "" {
++			candidates = append(candidates, filepath.Join(p.ResourcesPath, tail))
++		}
++		candidates = append(candidates,
++			filepath.Join(p.Dirname, "..", "..", "resources", tail),
++			filepath.Join(p.Dirname, "..", "..", "..", "resources", tail),
++			filepath.Join(p.Dirname, "..", "..", tail),
++			filepath.Join(p.Dirname, "..", "..", "..", tail),
++			filepath.Join(p.AppPath, "resources", tail),
++			filepath.Join(p.AppPath, "..", "resources", tail),
++			filepath.Join(p.AppPath, tail),
++			filepath.Join(p.AppPath, "..", tail))
++		return candidates
++	}
++	const tail = "Alma Computer Use.app/Contents/MacOS/AlmaComputerUse"
+ 	if p.ResourcesPath != "" {
+ 		candidates = append(candidates, filepath.Join(p.ResourcesPath, tail))
+ 	}
+@@ -86,7 +103,17 @@ func (s *Server) helperPathCandidates() (*string, bool) {
+ 		filepath.Join(p.Dirname, "..", "..", "..", "computer-use", tail),
+ 		filepath.Join(p.AppPath, "computer-use", tail),
+ 		filepath.Join(p.AppPath, "..", "computer-use", tail))
+-	for _, c := range candidates {
++	return candidates
++}
++
++// helperPathCandidates is resolveHelperBinary's search (G24: the recorder
++// Go runs asks for it with Node up too).
++func (s *Server) helperPathCandidates() (*string, bool) {
++	p, getenv, ok := s.nodePathsOS() // G303: Windows too
++	if !ok {
++		return nil, false
++	}
++	for _, c := range helperCandidatesFor(runtime.GOOS, p, getenv) {
+ 		if existsSync(c) {
+ 			return &c, true
+ 		}
+diff --git a/server-go/internal/server/g22_paths_test.go b/server-go/internal/server/g22_paths_test.go
+new file mode 100644
+index 0000000..ef81fe9
+--- /dev/null
++++ b/server-go/internal/server/g22_paths_test.go
+@@ -0,0 +1,44 @@
++package server
++
++import (
++	"path/filepath"
++	"testing"
++
++	"github.com/yetone/alma/server-go/internal/skills"
++)
++
++func TestG22HelperPath(t *testing.T) {
++	p := skills.NodePaths{
++		ResourcesPath: "/opt/alma/resources",
++		Dirname:       "/opt/alma/resources/alma-server",
++		AppPath:       "/opt/alma/resources/alma-server",
++	}
++	noEnv := func(string) string { return "" }
++
++	linuxCands := helperCandidatesFor("linux", p, noEnv)
++	wantLinux := filepath.Join("/opt/alma/resources", "computer-use", "alma-computer-use")
++	if len(linuxCands) == 0 || linuxCands[0] != wantLinux {
++		t.Fatalf("linux first candidate = %v, want %s", linuxCands, wantLinux)
++	}
++
++	darwinCands := helperCandidatesFor("darwin", p, noEnv)
++	wantDarwin := filepath.Join("/opt/alma/resources", "Alma Computer Use.app/Contents/MacOS/AlmaComputerUse")
++	if len(darwinCands) == 0 || darwinCands[0] != wantDarwin {
++		t.Fatalf("darwin first candidate = %v, want %s", darwinCands, wantDarwin)
++	}
++
++	env := func(k string) string {
++		switch k {
++		case "ALMA_TEST_COMPUTER_USE_HELPER":
++			return "/tmp/test-helper"
++		case "ALMA_CU_HELPER":
++			return "/tmp/cu-helper"
++		default:
++			return ""
++		}
++	}
++	envCands := helperCandidatesFor("linux", p, env)
++	if len(envCands) < 2 || envCands[0] != "/tmp/test-helper" || envCands[1] != "/tmp/cu-helper" {
++		t.Fatalf("env override order = %v", envCands)
++	}
++}
+diff --git a/server-go/internal/server/g23_bootneed.go b/server-go/internal/server/g23_bootneed.go
+index edc2076..6f871ff 100644
+--- a/server-go/internal/server/g23_bootneed.go
++++ b/server-go/internal/server/g23_bootneed.go
+@@ -392,9 +392,9 @@ func legacyImageRows(ctx context.Context, db *sql.DB) int {
+ }
+ 
+ // registerComputerUse (C5) is registerComputerUseMCPServer for the native
+-// app's server on macOS. Kill switch ALMA_NODE_GEN_LAZY_CUREG=1.
++// app's server on macOS and Linux. Kill switch ALMA_NODE_GEN_LAZY_CUREG=1.
+ func (s *Server) registerComputerUse() {
+-	if runtime.GOOS != "darwin" || !s.nodeEnvOn("ALMA_NATIVE_BUNDLE") || os.Getenv("ALMA_NODE_GEN_LAZY_CUREG") == "1" {
++	if (runtime.GOOS != "darwin" && runtime.GOOS != "linux") || !s.nodeEnvOn("ALMA_NATIVE_BUNDLE") || os.Getenv("ALMA_NODE_GEN_LAZY_CUREG") == "1" {
+ 		return
+ 	}
+ 	p, ok := s.nodePaths()
+diff --git a/server-go/internal/server/g24_recorder.go b/server-go/internal/server/g24_recorder.go
+index b7422ba..c6c5f93 100644
+--- a/server-go/internal/server/g24_recorder.go
++++ b/server-go/internal/server/g24_recorder.go
+@@ -153,7 +153,7 @@ func (s *Server) goRecorder(ctx context.Context) (*recorder.Recorder, error) {
+ 		Shot: func(_ context.Context, out string, maxWidth int, quality float64) (string, error) {
+ 			return cu.ShotDisplay(out, maxWidth, quality)
+ 		},
+-		ShotAvailable: cu.Available,
++		ShotAvailable: func() bool { return runtime.GOOS == "darwin" && cu.Available() },
+ 		// Off macOS the native app takes the picture (Discord: bennyshi2020).
+ 		HostShot: func(ctx context.Context, maxWidth int, quality float64) ([]byte, error) {
+ 			if s.Capture == nil {
+diff --git a/server-go/internal/server/offergate.go b/server-go/internal/server/offergate.go
+index 9d50da5..b6fc35c 100644
+--- a/server-go/internal/server/offergate.go
++++ b/server-go/internal/server/offergate.go
+@@ -19,11 +19,11 @@ import (
+ // (platformSkillOffered).
+ var offerGated = map[string]bool{"herdr": true, "board": true, "screenshot": true, "computer-use": true, "voice": true}
+ 
+-// platformSkillOffered is electron/skills/skillsManager.ts's: screenshot and
+-// computer-use only on a Mac, voice (Qwen3-TTS) only on Apple silicon.
++// platformSkillOffered is electron/skills/skillsManager.ts's: screenshot only
++// on a Mac, computer-use on macOS and Linux, voice (Qwen3-TTS) only on Apple silicon.
+ func platformSkillOffered(goos, goarch string) map[string]bool {
+ 	mac := goos == "darwin"
+-	return map[string]bool{"screenshot": mac, "computer-use": mac, "voice": mac && goarch == "arm64"}
++	return map[string]bool{"screenshot": mac, "computer-use": mac || goos == "linux", "voice": mac && goarch == "arm64"}
+ }
+ 
+ // skillOfferGate is the gate server.ts sets for the gated skill name.
+diff --git a/server-go/internal/server/offergate_test.go b/server-go/internal/server/offergate_test.go
+index 61084d2..9f85b07 100644
+--- a/server-go/internal/server/offergate_test.go
++++ b/server-go/internal/server/offergate_test.go
+@@ -110,7 +110,8 @@ func TestPlatformSkillOffered(t *testing.T) {
+ 		{"darwin", "arm64", true, true, true},
+ 		{"darwin", "amd64", true, true, false},
+ 		{"windows", "amd64", false, false, false},
+-		{"linux", "arm64", false, false, false},
++		{"linux", "amd64", false, true, false},
++		{"linux", "arm64", false, true, false},
+ 	} {
+ 		got := platformSkillOffered(c.goos, c.goarch)
+ 		if got["screenshot"] != c.shot || got["computer-use"] != c.cu || got["voice"] != c.voice {
+diff --git a/shared/locales/en.json b/shared/locales/en.json
+index 2726ea6..a17c7b3 100644
+--- a/shared/locales/en.json
++++ b/shared/locales/en.json
+@@ -3180,7 +3180,18 @@
+             "revoke": "Revoke",
+             "revokeTitle": "Revoke approval?",
+             "revokeDesc1": "Alma will no longer be allowed to drive ",
+-            "revokeDesc2": " until you approve it again."
++            "revokeDesc2": " until you approve it again.",
++            "descLinux1": "Lets Alma drive native Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using the bundled helper (",
++            "descLinux2": ").",
++            "helperPathMissingLinux": "(not found — reinstall Alma with resources/computer-use/alma-computer-use)",
++            "accessibilityLinux": "Accessibility (AT-SPI)",
++            "screenInputLinux": "Screen & Input",
++            "setupDesktop": "Setup desktop",
++            "shellReloadHint": "GNOME Shell extension installed — log out and log back in once for it to activate.",
++            "axGrantedLinux": "✓ Accessibility (AT-SPI) ready",
++            "axMissingLinux": "✗ Accessibility (AT-SPI) not ready",
++            "srGrantedLinux": "✓ Screen & Input ready",
++            "srMissingLinux": "✗ Screen & Input not ready"
+         },
+         "activityRecorder": {
+             "justNow": "just now",
+diff --git a/shared/locales/ja.json b/shared/locales/ja.json
+index a65c90d..63aeaa8 100644
+--- a/shared/locales/ja.json
++++ b/shared/locales/ja.json
+@@ -3132,7 +3132,18 @@
+             "revoke": "取り消し",
+             "revokeTitle": "承認を取り消しますか？",
+             "revokeDesc1": "Alma は ",
+-            "revokeDesc2": " を再承認するまで操作できなくなります。"
++            "revokeDesc2": " を再承認するまで操作できなくなります。",
++            "descLinux1": "Alma が同梱のヘルパー（",
++            "descLinux2": "）を使い、AT-SPI・ポータル・コンポジター/X11 経由でネイティブ Linux デスクトップアプリを操作できるようにします。",
++            "helperPathMissingLinux": "（見つかりません——resources/computer-use/alma-computer-use を含む Alma を再インストールしてください）",
++            "accessibilityLinux": "アクセシビリティ (AT-SPI)",
++            "screenInputLinux": "画面と入力",
++            "setupDesktop": "デスクトップをセットアップ",
++            "shellReloadHint": "GNOME Shell 拡張機能をインストールしました——有効化するため一度ログアウトして再ログインしてください。",
++            "axGrantedLinux": "✓ アクセシビリティ (AT-SPI) 準備完了",
++            "axMissingLinux": "✗ アクセシビリティ (AT-SPI) 未準備",
++            "srGrantedLinux": "✓ 画面と入力 準備完了",
++            "srMissingLinux": "✗ 画面と入力 未準備"
+         },
+         "activityRecorder": {
+             "justNow": "たった今",
+diff --git a/shared/locales/ru.json b/shared/locales/ru.json
+index 1680e8e..102c89e 100644
+--- a/shared/locales/ru.json
++++ b/shared/locales/ru.json
+@@ -3178,7 +3178,18 @@
+             "revoke": "Отозвать",
+             "revokeTitle": "Отозвать одобрение?",
+             "revokeDesc1": "Alma больше не сможет управлять приложением ",
+-            "revokeDesc2": ", пока вы снова его не одобрите."
++            "revokeDesc2": ", пока вы снова его не одобрите.",
++            "descLinux1": "Позволяет Alma управлять приложениями Linux через AT-SPI, порталы и бэкенды композитора/X11 с помощью встроенного бинарника (",
++            "descLinux2": ").",
++            "helperPathMissingLinux": "(не найден — переустановите Alma с resources/computer-use/alma-computer-use)",
++            "accessibilityLinux": "Универсальный доступ (AT-SPI)",
++            "screenInputLinux": "Экран и ввод",
++            "setupDesktop": "Настроить рабочий стол",
++            "shellReloadHint": "Расширение GNOME Shell установлено — выйдите из сеанса и войдите снова один раз для активации.",
++            "axGrantedLinux": "✓ Универсальный доступ (AT-SPI) готов",
++            "axMissingLinux": "✗ Универсальный доступ (AT-SPI) не готов",
++            "srGrantedLinux": "✓ Экран и ввод готовы",
++            "srMissingLinux": "✗ Экран и ввод не готовы"
+         },
+         "activityRecorder": {
+             "justNow": "только что",
+diff --git a/shared/locales/zh.json b/shared/locales/zh.json
+index ff73ee7..6a56d48 100644
+--- a/shared/locales/zh.json
++++ b/shared/locales/zh.json
+@@ -3178,7 +3178,18 @@
+             "revoke": "撤销",
+             "revokeTitle": "撤销批准？",
+             "revokeDesc1": "Alma 将不再被允许操作 ",
+-            "revokeDesc2": " ，直到你再次批准。"
++            "revokeDesc2": " ，直到你再次批准。",
++            "descLinux1": "让 Alma 通过 AT-SPI、Portal 和合成器/X11 后端操作原生 Linux 桌面应用，使用内置 helper（",
++            "descLinux2": "）。",
++            "helperPathMissingLinux": "（未找到——请重新安装包含 resources/computer-use/alma-computer-use 的 Alma）",
++            "accessibilityLinux": "辅助功能 (AT-SPI)",
++            "screenInputLinux": "屏幕与输入",
++            "setupDesktop": "配置桌面环境",
++            "shellReloadHint": "已安装 GNOME Shell 扩展——请注销并重新登录一次以使其生效。",
++            "axGrantedLinux": "✓ 辅助功能 (AT-SPI) 已就绪",
++            "axMissingLinux": "✗ 辅助功能 (AT-SPI) 未就绪",
++            "srGrantedLinux": "✓ 屏幕与输入已就绪",
++            "srMissingLinux": "✗ 屏幕与输入未就绪"
+         },
+         "activityRecorder": {
+             "justNow": "刚刚",

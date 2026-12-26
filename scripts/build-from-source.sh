@@ -76,6 +76,7 @@ echo "Building server, workers, TUI, and MCP helpers..."
     cd "$UPSTREAM_DIR"
     pnpm build:server
     pnpm build:tui
+    pnpm exec vitest run electron/mcp-servers/approval-target.test.ts
     pnpm build:computer-use-mcp
 )
 
@@ -218,5 +219,26 @@ chmod +x "$STAGE_ROOT/DEBIAN/postinst" "$STAGE_ROOT/DEBIAN/postrm"
 
 echo "opt/alma" > "$STAGE_ROOT/APP_PATH"
 echo "$TARGET_ARCH" > "$STAGE_ROOT/ARCH"
+
+# 6. Build and stage Linux Computer Use adapter + verified computer-use-linux backend.
+CU_DEST="$STAGE_ROOT/data/opt/alma/resources/computer-use"
+echo "Building alma-computer-use adapter (linux/$TARGET_ARCH)..."
+mkdir -p "$CU_DEST"
+(
+    cd "$REPO_ROOT/linux-computer-use"
+    CGO_ENABLED=0 GOOS=linux GOARCH="$TARGET_ARCH" go build -trimpath -ldflags "-s -w" \
+        -o "$CU_DEST/alma-computer-use" ./cmd/alma-computer-use
+)
+
+echo "Staging computer-use-linux binaries (linux/$TARGET_ARCH)..."
+"$SCRIPT_DIR/fetch-computer-use-linux.sh" "$TARGET_ARCH" "$CU_DEST"
+
+for cu_bin in alma-computer-use computer-use-linux computer-use-linux-indicator computer-use-linux-cosmic; do
+    if [[ ! -x "$CU_DEST/$cu_bin" ]]; then
+        echo "Error: expected executable missing in $CU_DEST/$cu_bin" >&2
+        ls -la "$CU_DEST" >&2 || true
+        exit 1
+    fi
+done
 
 echo "✓ Source build staged in $STAGE_ROOT/ (ready for scripts/build-packages.sh $VERSION)"

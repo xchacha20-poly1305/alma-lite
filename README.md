@@ -11,11 +11,15 @@ Upstream Alma (`alma-native`) bundles several standalone third-party CLI tools a
   - `uv` (~38 MB)
   - `lark-cli` (~25 MB)
   - `rtk` (~14 MB)
+- **Linux Computer Use** (`resources/computer-use/`):
+  - Bundles the standalone `alma-computer-use` Go Unix-socket adapter (`linux-computer-use/`) plus SHA256-verified [`agent-sh/computer-use-linux`](https://github.com/agent-sh/computer-use-linux) binaries (`computer-use-linux`, `computer-use-linux-indicator`, `computer-use-linux-cosmic`, ~20 MB unpacked on `amd64` / ~18 MB on `arm64`)
+  - Supports KDE Plasma, GNOME Wayland, wlroots compositors (Sway / Hyprland / niri), and X11 with AT-SPI accessibility trees, background-first input with honest foreground fallback, per-app approval gating, action logs, and click-through activity indicator
 - **Source-level patches (`patches/*.patch`)**:
   - `001-system-path-fallback.patch`: teaches both the Node.js backend (`electron/bunPath.ts`, `electron/tools/rtkBridge.ts`, `electron/tools/shellManager.ts`) and the Go server (`server-go/internal/server/g22_bun.go`, `g28_bash.go`) to resolve host `bun` and `rtk` from `PATH` and standard system directories (`/usr/bin`, `/usr/local/bin`, `~/.bun/bin`, `~/.local/bin`, `~/.cargo/bin`)
   - `002-cli-wrapper-system-bun.patch`: teaches `desktop-native/internal/sidecar/fa6_cli.go` to generate a host-delegating `~/.local/bin/alma` wrapper (host `bun` → fallback to bundled Node.js runtime) when bundled `bun` is absent, eliminating the need for a shim in `resources/bun/bun`
   - `003-linux-auto-update.patch`: extends `desktop-native/internal/nupdate` with native **Pacman** (`pacman -U --noconfirm` via `pkexec`/`gksudo`/`kdesudo`/`beesu`, `.pkg.tar.zst` manifest matching & zstd/xz/gzip magic checks) alongside existing DEB and RPM updaters
   - `004-slim-bundled-assets.patch`: extends `almapack` to deduplicate `libonnxruntime.so.1` (~21 MB) and `resources/cli/tui.mjs` (~3.5 MB) via relative symlinks, and prune build-time C++ sources & non-Linux assets (`@fugood/whisper.node` sources, `jieba-wasm` non-Node targets, `node-pty` Windows ConPTY/sources, `@types`, and macOS/Windows `AppIcons`, ~32 MB)
+  - `005-linux-computer-use.patch`: enables Linux Computer Use across the Node.js/Go servers (`computerUseManager.ts`, `computer-use.ts`, `computer-use-register.ts`, `g22_paths.go`, `driver.go`), `computer-use` & `herdr` `alma-computer-use` skills, `alma cu` CLI, and `desktop-native` **Settings → Computer Use** page (keeping Activity Recorder and `/ws/screen` on their existing Linux paths)
 - **Post-build optimizations**:
   - Builds the AVX2-accelerated `@fugood/whisper.node` addon on x86_64 (matching upstream dictation speed, with automatic generic x86-64 fallback)
   - Strips debug info and unneeded symbols from the bundled Node.js runtime and native addons (~17 MB)
@@ -73,8 +77,30 @@ All four unbundled tools are declared as optional dependencies (`optdepends` on 
 - **`rtk`** — CLI proxy for LLM token compression
 - **`lark-cli`** — Feishu/Lark integration CLI
 - **`herdr-core`** *(Arch Linux `optdepends`)* — Terminal multiplexer and coding-agent session daemon for Herdr integration
+- **`xdotool`**, **`wmctrl`** *(Arch)*, **`grim`**, **`wtype`**, **`ydotool`** — Optional desktop helper tools for Linux Computer Use (X11 / wlroots / generic Wayland backends)
 
 Both the Node.js and Go servers resolve `bun` and `rtk` from `PATH` and standard system directories (`uv` and `lark-cli` already search `PATH` upstream). `~/.local/bin/alma` (written by Alma's native CLI installer) delegates to host `bun` and falls back to the bundled Node.js runtime for `resources/cli/alma` if `bun` is not installed.
+
+## Linux Computer Use
+
+Alma Lite ships with built-in **Linux Computer Use** under `/opt/alma/resources/computer-use/`:
+
+- **`alma-computer-use`** — Standalone daemon built with Go 1.25.5 or later. It speaks Alma's native Unix-socket NDJSON protocol and uses [`mcp-go`](https://github.com/mark3labs/mcp-go) to communicate with a persistent `computer-use-linux mcp` child process over stdio.
+- **`computer-use-linux`**, **`computer-use-linux-indicator`**, **`computer-use-linux-cosmic`** — Prebuilt binaries from [`agent-sh/computer-use-linux`](https://github.com/agent-sh/computer-use-linux) (MIT). Each build selects the highest stable patch in the `0.7.x` series configured in `scripts/fetch-computer-use-linux.sh`. CI resolves one release for both architectures. The installer verifies downloads, cached files and local copies against the GitHub Releases API’s SHA256 digests.
+
+Local builds use authenticated `gh` and `jq`. To repeat a build with the same assets, save the JSON from `./scripts/fetch-computer-use-linux.sh --resolve` and pass its contents in `COMPUTER_USE_LINUX_RELEASE`.
+
+Linux MCP checks per-app approval before auto-launching an installed desktop application. Use `auto_launch: false` for a read-only lookup. The CLI requires an explicit `alma cu launch_app <app_id>` for closed apps. Copy the complete element ref from the latest snapshot. A newer tree invalidates older refs across clients. For a cropped screenshot with unverifiable desktop geometry, use `coord_space: "screen"` and absolute desktop pixels for dragging.
+
+### First-Time Desktop Setup
+
+Open **Settings → Computer Use** (or run `alma cu doctor` / `alma cu grant`) to inspect AT-SPI accessibility and capture/input readiness:
+
+- **KDE Plasma Wayland**: Clicking **Setup desktop** enables AT-SPI accessibility if needed. On the first portal pointer/keyboard action, KDE displays a RemoteDesktop consent dialog once; `alma-computer-use` sets `COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP=1` by default so the grant persists across restarts.
+- **GNOME Wayland**: Clicking **Setup desktop** invokes `setup_accessibility` and `setup_window_targeting` to install the GNOME Shell window-targeting extension. Log out and back in once if prompted (`requires_shell_reload`).
+- **wlroots (Sway / Hyprland / niri) & X11**: Install optional helpers (`grim`/`wtype`/`ydotool` for wlroots/Wayland, `xdotool`/`wmctrl` for X11) if needed by your compositor.
+
+> **Focus behavior on Wayland**: Element clicks, `perform_action`, `set_value`, and AT-SPI edits stay in the background without stealing focus. When a regular Wayland window requires focused input for pixel clicks, `type_text`, `press_key`, or `scroll`, `alma-computer-use` tries background delivery first and automatically falls back to focused delivery with an honest `delivery_note` / `focused_fallback: true` indicator.
 
 ## Auto-Update
 
@@ -102,7 +128,7 @@ product: alma-native
 
 1. **Scheduled Check** — GitHub Actions checks `yetone/alma` for new `v*` release tags every 6 hours.
 2. **Clone & Patch** — Clones `yetone/alma` at `v<version>`, applies `patches/*.patch`, and runs targeted Go unit tests (`scripts/test-source-patches.sh`).
-3. **Native Matrix Source Build** — Builds natively in parallel on `ubuntu-latest` (`amd64`) and `ubuntu-26.04-arm` (`arm64`) using `scripts/build-from-source.sh` (`pnpm build:server`, `build:tui`, `build:computer-use-mcp`, AVX2 `whisper.node` on x86_64, `almapack -vendor none -self-test`).
+3. **Native Matrix Source Build** — Builds natively in parallel on `ubuntu-latest` (`amd64`) and `ubuntu-26.04-arm` (`arm64`) using `scripts/build-from-source.sh` (`pnpm build:server`, `build:tui`, `build:computer-use-mcp`, AVX2 `whisper.node` on x86_64, `almapack -vendor none -self-test`, plus compiling `linux-computer-use/` and fetching SHA256-verified `computer-use-linux` binaries).
 4. **Strip & Package** — Strips unstripped ELF symbols (`scripts/strip-binaries.sh`) and builds reproducible Pacman, RPM (`zstd`), and DEB (`xz`) packages with `nfpm` using `SOURCE_DATE_EPOCH` from the upstream tag commit timestamp, plus `.blockmap` files and `latest-linux*.yml`.
 5. **Release & Retention** — Publishes to GitHub Releases and retains downloadable assets for the newest 50 releases.
 

@@ -9,8 +9,8 @@ This repository builds open-source upstream Alma ([`yetone/alma`](https://github
 The normal pipeline is:
 
 1. Resolve the target upstream `v<version>` tag from `yetone/alma` and clone it into `upstream/` (`--depth=1 --branch v<version>`).
-2. Run `scripts/test-source-patches.sh upstream` to verify `patches/*.patch` apply cleanly & idempotently and pass targeted Go unit tests in `desktop-native` and `server-go`.
-3. Run `scripts/build-from-source.sh upstream <amd64|arm64>` to install JS deps, build `server.mjs` / workers / `tui.mjs` / `alma-computer-use-mcp.mjs`, build AVX2 `whisper.node` (on native `amd64`), run `almapack -vendor none -skip-feed` (with `-self-test` on native builds), and stage the built app into `extracted/`.
+2. Run `scripts/test-source-patches.sh upstream` to verify `patches/*.patch` apply cleanly & idempotently and pass targeted Go unit tests in `desktop-native`, `server-go`, and `linux-computer-use`.
+3. Run `scripts/build-from-source.sh upstream <amd64|arm64>` to install JS deps, build `server.mjs` / workers / `tui.mjs` / `alma-computer-use-mcp.mjs`, build AVX2 `whisper.node` (on native `amd64`), run `almapack -vendor none -skip-feed` (with `-self-test` on native builds), stage the built app into `extracted/`, compile `linux-computer-use/` (`alma-computer-use`), and fetch SHA256-verified `agent-sh/computer-use-linux` binaries (`scripts/fetch-computer-use-linux.sh`) into `extracted/data/opt/alma/resources/computer-use/`.
 4. Run `scripts/build-packages.sh <version>` to strip unstripped ELF symbols (`scripts/strip-binaries.sh`) and build reproducible Pacman, RPM (`zstd`), and DEB (`xz`) packages + `.blockmap` files via `nfpm`.
 5. Run `scripts/generate-latest-yml.sh` for release metadata (`latest-linux.yml` and `latest-linux-arm64.yml`).
 
@@ -20,7 +20,7 @@ Always verify source patch changes against a real `yetone/alma` checkout and its
 
 ## Generated Files
 
-- Treat `upstream/`, `extracted/`, `dist/`, `build/`, downloaded `*.deb` files, `latest-linux*.yml`, and temporary logs as generated local state.
+- Treat `upstream/`, `extracted/`, `dist/`, `build/`, `.cache/`, downloaded `*.deb` files, `latest-linux*.yml`, and temporary logs as generated local state.
 - Do not commit generated package artifacts or upstream checkouts unless the user explicitly asks.
 - `scripts/build-from-source.sh` deletes and recreates `extracted/`; that is expected for local verification.
 
@@ -32,8 +32,11 @@ Always verify source patch changes against a real `yetone/alma` checkout and its
   - `002-cli-wrapper-system-bun.patch`: updates `desktop-native/internal/sidecar/fa6_cli.go` so `~/.local/bin/alma` delegates to host `bun` (falling back to the bundled Node runtime) when `resources/bun/bun` is not bundled (`-vendor none`).
   - `003-linux-auto-update.patch`: adds native Pacman (`X4KindPacman`, `.pkg.tar.zst`, `pacman -U --noconfirm`) support to `desktop-native/internal/nupdate/` alongside DEB and RPM so in-app auto-updates work on Arch Linux as well as Debian/Fedora/openSUSE.
   - `004-slim-bundled-assets.patch`: extends `desktop-native/cmd/almapack/stage.go` to deduplicate `libonnxruntime.so.1` and `resources/cli/tui.mjs` via relative symlinks, and prune `@fugood/whisper.node` build-time C++ sources, `jieba-wasm` non-Node targets, Linux `node-pty` Windows ConPTY/sources, `@types`, and non-Linux `AppIcons`.
+  - `005-linux-computer-use.patch`: enables Linux Computer Use across Node.js/Go helper resolution & platform gates (`computerUseManager.ts`, `computer-use.ts`, `computer-use-register.ts`, `g22_paths.go`, `driver.go`, keeping `g24_recorder.go` scoped to darwin), skills & CLI (`skillsManager.ts`, `offergate.go`, `SKILL.md`, `cu-skill.ts`, `skillinstall.go`, `bin/alma`), and `desktop-native` Settings UI (`winmac_gates.go`, `settings_computeruse.go`, i18n locales).
+- Keep `linux-computer-use/` as a standalone Go module speaking Alma's Unix-socket NDJSON protocol. Use `github.com/mark3labs/mcp-go` for the stdio client connecting to `computer-use-linux mcp`.
+- Pin only the `agent-sh/computer-use-linux` major.minor series in `scripts/fetch-computer-use-linux.sh`. Resolve the highest stable patch once per CI run and verify all `-gnu` assets against the SHA256 digests from the GitHub Releases API.
 - Keep `scripts/apply-source-patches.sh` idempotent: detect unpatched, already-applied (`git apply --reverse --check`), and conflicting/partial states cleanly.
-- Keep unit tests in every patch (`g22_bun_test.go`, `g28_bash_test.go`, `fa6_cli_test.go`, `x4_pkg_test.go`, `stage_prune_test.go`) and run them via `scripts/test-source-patches.sh`.
+- Keep unit tests in every patch (`g22_bun_test.go`, `g28_bash_test.go`, `fa6_cli_test.go`, `x4_pkg_test.go`, `stage_prune_test.go`, plus Linux Computer Use tests) and run them via `scripts/test-source-patches.sh`.
 - Keep `scripts/strip-binaries.sh` idempotent and arch-aware (`x86_64` / `aarch64`) for stripping `alma-server/runtime/alma-server` and unstripped native addons (`better_sqlite3.node`, `pty.node`, `onnxruntime_binding.node`, `sqlite-vec-linux-*/vec0.so`).
 
 ## Packaging Rules
@@ -44,7 +47,7 @@ Always verify source patch changes against a real `yetone/alma` checkout and its
   - RPM: package name `alma`, `depends: [gtk3, webkit2gtk4.1]`, `conflicts`/`replaces: [alma-system]`.
   - DEB: package name `alma`, `depends: [libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0]`, `conflicts`/`replaces: [alma-system]`.
 - Package license metadata is `MIT` (matching upstream `yetone/alma`).
-- All four unbundled tools (`bun`, `uv`, `rtk`, `lark-cli`) are optional (`suggests` in nfpm -> `optdepends` on Arch, `Suggests` on RPM/DEB). Do not make them hard dependencies. Arch (`alma-desktop`) also lists `herdr-core` in `optdepends`.
+- All four unbundled tools (`bun`, `uv`, `rtk`, `lark-cli`) are optional (`suggests` in nfpm -> `optdepends` on Arch, `Suggests` on RPM/DEB). Do not make them hard dependencies. Arch (`alma-desktop`) also lists `herdr-core` in `optdepends`. Optional Linux Computer Use desktop helpers (`xdotool`, `grim`, `wtype`, `ydotool`, plus `wmctrl` on Arch) are also `suggests` only.
 - Keep `alma-server/runtime/alma-server` (Node.js) bundled unless native addon ABI compatibility (specifically `better-sqlite3`) is intentionally solved across target distros.
 - Keep per-arch update manifests separate (`latest-linux.yml` for x86_64/amd64, `latest-linux-arm64.yml` for aarch64/arm64).
 - For Arch packages with `nfpm`, keep explicit top-level `contents` entries. Do not map the entire tree to `dst: /`.

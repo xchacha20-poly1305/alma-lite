@@ -301,7 +301,12 @@ append_yaml_list extracted/nfpm-archlinux.yaml suggests \
     "uv: Python package and environment manager for skills" \
     "rtk: CLI proxy for LLM token compression" \
     "lark-cli: Feishu/Lark integration CLI" \
-    "herdr-core: Terminal multiplexer and coding-agent session daemon for Herdr integration"
+    "herdr-core: Terminal multiplexer and coding-agent session daemon for Herdr integration" \
+    "xdotool: X11 input automation helper for Linux Computer Use" \
+    "wmctrl: X11 window listing helper for Linux Computer Use" \
+    "grim: Wayland screenshot helper for wlroots compositors (Sway/Hyprland/niri)" \
+    "wtype: Wayland virtual keyboard helper for wlroots compositors" \
+    "ydotool: Generic Wayland input helper for Linux Computer Use"
 append_yaml_list extracted/nfpm-archlinux.yaml conflicts \
     "alma-system" \
     "alma-desktop-bin" \
@@ -338,7 +343,11 @@ append_yaml_list extracted/nfpm-rpm.yaml suggests \
     "bun" \
     "uv" \
     "rtk" \
-    "lark-cli"
+    "lark-cli" \
+    "xdotool" \
+    "grim" \
+    "wtype" \
+    "ydotool"
 append_yaml_list extracted/nfpm-rpm.yaml conflicts \
     "alma-system"
 append_yaml_list extracted/nfpm-rpm.yaml replaces \
@@ -372,7 +381,11 @@ append_yaml_list extracted/nfpm-deb.yaml suggests \
     "bun" \
     "uv" \
     "rtk" \
-    "lark-cli"
+    "lark-cli" \
+    "xdotool" \
+    "grim" \
+    "wtype" \
+    "ydotool"
 append_yaml_list extracted/nfpm-deb.yaml conflicts \
     "alma-system"
 append_yaml_list extracted/nfpm-deb.yaml replaces \
