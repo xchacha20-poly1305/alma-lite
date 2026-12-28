@@ -43,11 +43,11 @@ Always verify source patch changes against a real `yetone/alma` checkout and its
 
 - The supported packager is `nfpm`; do not reintroduce `fpm`.
 - Unified single variant across all three formats (Pacman, RPM, DEB), installed under `/opt/alma`:
-  - Pacman: package name `alma-desktop` (avoids AUR collision with the unrelated `alma` live-USB tool), owns `/usr/bin/alma -> /opt/alma/alma` symlink directly, `depends: [gtk3, webkit2gtk-4.1]`, `conflicts`/`replaces: [alma-system, alma-desktop-bin, alma-appimage]`.
+  - Pacman: package name `alma-desktop-lite` (avoids AUR collisions with `alma` and `alma-desktop`), owns `/usr/bin/alma -> /opt/alma/alma` symlink directly, `depends: [gtk3, webkit2gtk-4.1]`, `conflicts`/`replaces: [alma-system, alma-desktop, alma-desktop-bin, alma-appimage]`.
   - RPM: package name `alma`, `depends: [gtk3, webkit2gtk4.1]`, `conflicts`/`replaces: [alma-system]`.
   - DEB: package name `alma`, `depends: [libgtk-3-0 | libgtk-3-0t64, libwebkit2gtk-4.1-0]`, `conflicts`/`replaces: [alma-system]`.
 - Package license metadata is `MIT` (matching upstream `yetone/alma`).
-- All four unbundled tools (`bun`, `uv`, `rtk`, `lark-cli`) are optional (`suggests` in nfpm -> `optdepends` on Arch, `Suggests` on RPM/DEB). Do not make them hard dependencies. Arch (`alma-desktop`) also lists `herdr-core` in `optdepends`. Optional Linux Computer Use desktop helpers (`xdotool`, `grim`, `wtype`, `ydotool`, plus `wmctrl` on Arch) are also `suggests` only.
+- All four unbundled tools (`bun`, `uv`, `rtk`, `lark-cli`) are optional (`suggests` in nfpm -> `optdepends` on Arch, `Suggests` on RPM/DEB). Do not make them hard dependencies. Arch (`alma-desktop-lite`) also lists `herdr-core` in `optdepends`. Optional Linux Computer Use desktop helpers (`xdotool`, `grim`, `wtype`, `ydotool`, plus `wmctrl` on Arch) are also `suggests` only.
 - Keep `alma-server/runtime/alma-server` (Node.js) bundled unless native addon ABI compatibility (specifically `better-sqlite3`) is intentionally solved across target distros.
 - Keep per-arch update manifests separate (`latest-linux.yml` for x86_64/amd64, `latest-linux-arm64.yml` for aarch64/arm64).
 - For Arch packages with `nfpm`, keep explicit top-level `contents` entries. Do not map the entire tree to `dst: /`.

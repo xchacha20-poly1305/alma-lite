@@ -274,17 +274,17 @@ MAINTAINER="安容 <HystericalDragons@proton.me>"
 LICENSE="MIT"
 URL="https://github.com/yetone/alma"
 
-PACMAN_PKG="dist/alma-desktop-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst"
+PACMAN_PKG="dist/alma-desktop-lite-${VERSION}-1-${PKG_ARCH}.pkg.tar.zst"
 RPM_PKG="dist/alma-${VERSION}-linux-${PKG_ARCH}.rpm"
 DEB_PKG="dist/alma-${VERSION}-linux-${DEB_ARCH}.deb"
 
 # =============================================================================
-# 1. Pacman (Arch Linux, Manjaro, etc.) — named alma-desktop
+# 1. Pacman (Arch Linux, Manjaro, etc.) — named alma-desktop-lite
 # =============================================================================
-echo "[1/3] Building Pacman package (alma-desktop)..."
+echo "[1/3] Building Pacman package (alma-desktop-lite)..."
 set_package_type "$BASE_PATH" pacman
 write_nfpm_header extracted/nfpm-archlinux.yaml \
-    alma-desktop \
+    alma-desktop-lite \
     "$PKG_ARCH" \
     "$DESCRIPTION" \
     extracted/data
@@ -309,10 +309,12 @@ append_yaml_list extracted/nfpm-archlinux.yaml suggests \
     "ydotool: Generic Wayland input helper for Linux Computer Use"
 append_yaml_list extracted/nfpm-archlinux.yaml conflicts \
     "alma-system" \
+    "alma-desktop" \
     "alma-desktop-bin" \
     "alma-appimage"
 append_yaml_list extracted/nfpm-archlinux.yaml replaces \
     "alma-system" \
+    "alma-desktop" \
     "alma-desktop-bin" \
     "alma-appimage"
 cat >> extracted/nfpm-archlinux.yaml << EOF

@@ -31,11 +31,11 @@
 
 | 发行版 | 格式 | 包名 | 硬依赖 |
 |---|---|---|---|
-| Arch Linux / Manjaro | Pacman (`.pkg.tar.zst`) | `alma-desktop` | `gtk3`、`webkit2gtk-4.1` |
+| Arch Linux / Manjaro | Pacman (`.pkg.tar.zst`) | `alma-desktop-lite` | `gtk3`、`webkit2gtk-4.1` |
 | Fedora / RHEL / openSUSE | RPM (`.rpm`) | `alma` | `gtk3`、`webkit2gtk4.1` |
 | Debian / Ubuntu | DEB (`.deb`) | `alma` | `libgtk-3-0 \| libgtk-3-0t64`、`libwebkit2gtk-4.1-0` |
 
-> **为什么 Arch Linux 上包名为 `alma-desktop`？** AUR 中的 `alma` 已被一个制作 Arch Live USB 的同名工具占用。`alma-desktop` 已声明对 `alma-system`、`alma-desktop-bin` 和 `alma-appimage` 的 `conflicts`/`replaces`。
+> **为什么 Arch Linux 上包名为 `alma-desktop-lite`？** AUR 中的 `alma`（制作 Arch Live USB 的同名工具）与 `alma-desktop`（官方二进制重打包）均已被占用。`alma-desktop-lite` 已声明对 `alma-system`、`alma-desktop`、`alma-desktop-bin` 和 `alma-appimage` 的 `conflicts`/`replaces`。
 
 ### 支持架构
 
@@ -50,8 +50,8 @@
 # 可选：安装你需要的系统工具
 sudo pacman -S bun uv
 
-wget https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download/alma-desktop-VERSION-1-x86_64.pkg.tar.zst
-sudo pacman -U alma-desktop-VERSION-1-x86_64.pkg.tar.zst
+wget https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download/alma-desktop-lite-VERSION-1-x86_64.pkg.tar.zst
+sudo pacman -U alma-desktop-lite-VERSION-1-x86_64.pkg.tar.zst
 ```
 
 ### Fedora / RHEL / openSUSE

@@ -99,8 +99,8 @@ index 8bea2ec..07ce1d7 100644
 +	t.Setenv("APPIMAGE", "")
 +
 +	tools := x4FakeTools(t, "pkexec", "pacman")
-+	cmd, err := X4InstallCommand(X4KindPacman, "/x/alma-desktop-1.1.0-1-x86_64.pkg.tar.zst")
-+	if err != nil || cmd != "'"+filepath.Join(tools, "pacman")+"' -U --noconfirm '/x/alma-desktop-1.1.0-1-x86_64.pkg.tar.zst'" {
++	cmd, err := X4InstallCommand(X4KindPacman, "/x/alma-desktop-lite-1.1.0-1-x86_64.pkg.tar.zst")
++	if err != nil || cmd != "'"+filepath.Join(tools, "pacman")+"' -U --noconfirm '/x/alma-desktop-lite-1.1.0-1-x86_64.pkg.tar.zst'" {
 +		t.Fatalf("pacman cmd: %q %v", cmd, err)
 +	}
 +	if !x4PackageEnabled(&Config{K2Kind: X4KindPacman}) {
@@ -118,8 +118,8 @@ index 8bea2ec..07ce1d7 100644
 +	f := &Feed{Files: []File{
 +		{URL: "alma-1.1.0-linux-amd64.deb", SHA512: "d"},
 +		{URL: "alma-1.1.0-linux-x86_64.rpm", SHA512: "r"},
-+		{URL: "alma-desktop-1.1.0-1-x86_64.pkg.tar.zst", SHA512: "p64"},
-+		{URL: "alma-desktop-1.1.0-1-aarch64.pkg.tar.zst", SHA512: "parm"},
++		{URL: "alma-desktop-lite-1.1.0-1-x86_64.pkg.tar.zst", SHA512: "p64"},
++		{URL: "alma-desktop-lite-1.1.0-1-aarch64.pkg.tar.zst", SHA512: "parm"},
 +	}}
 +	if file, kind, ok := k2PickFile(f, c); !ok || kind != X4KindPacman || file.SHA512 != "p64" {
 +		t.Fatalf("amd64 pacman pick: %+v %q %v", file, kind, ok)
@@ -147,7 +147,7 @@ index 8bea2ec..07ce1d7 100644
 +	exe := filepath.Join(installDir, "alma")
 +	must(t, os.WriteFile(exe, []byte("#!/bin/sh\ntouch '"+relaunched+"'\n"), 0o755))
 +	s := newC3Server(t)
-+	pkgName := "alma-desktop-1.1.0-1-" + z1ExtArch(runtime.GOARCH, "pkg.tar.zst") + ".pkg.tar.zst"
++	pkgName := "alma-desktop-lite-1.1.0-1-" + z1ExtArch(runtime.GOARCH, "pkg.tar.zst") + ".pkg.tar.zst"
 +	k2Serve(t, s, "1.1.0", pkgName, zst, false)
 +	cfg := &Config{URL: s.srv.URL + "/feeds/", Channel: DefaultChannel, Product: Product, Version: "1.0.0",
 +		GOOS: "linux", GOARCH: runtime.GOARCH, Target: installDir, Exe: exe, K2Kind: X4KindPacman}

@@ -78,7 +78,7 @@ write_arch_manifest() {
 
     local deb_file="dist/alma-${VERSION}-linux-${deb_arch}.deb"
     local rpm_file="dist/alma-${VERSION}-linux-${pkg_arch}.rpm"
-    local pacman_file="dist/alma-desktop-${VERSION}-1-${pkg_arch}.pkg.tar.zst"
+    local pacman_file="dist/alma-desktop-lite-${VERSION}-1-${pkg_arch}.pkg.tar.zst"
 
     if [[ ! -f "$deb_file" && ! -f "$rpm_file" && ! -f "$pacman_file" ]]; then
         echo "Skipping ${pkg_arch}: no packages found in dist/"

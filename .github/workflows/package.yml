@@ -267,17 +267,17 @@ jobs:
 
           - **Unbundled CLI tools** (\`-vendor none\`): omits bundled \`bun\`, \`uv\`, \`rtk\`, and \`lark-cli\` so Alma resolves your host system tools via \`PATH\` (in both the Node.js and Go servers), with a clean host-delegating \`~/.local/bin/alma\` CLI wrapper
           - **Linux Computer Use**: bundles the standalone \`alma-computer-use\` Go adapter and SHA256-verified [\`agent-sh/computer-use-linux\`](https://github.com/agent-sh/computer-use-linux) ${{ fromJSON(needs.check.outputs.cu_release).tag }} binaries (\`computer-use-linux\`, \`computer-use-linux-indicator\`, \`computer-use-linux-cosmic\`) with support for KDE Plasma, GNOME Wayland, wlroots, and X11
-          - **Linux in-app auto-update**: enabled across **DEB**, **RPM**, and **Pacman** (\`alma-desktop\`) installs pointing to this repository's GitHub Releases
+          - **Linux in-app auto-update**: enabled across **DEB**, **RPM**, and **Pacman** (\`alma-desktop-lite\`) installs pointing to this repository's GitHub Releases
           - **Slimmed & stripped**: deduplicates \`libonnxruntime.so.1\` / \`tui.mjs\`, prunes build-time C++ sources & non-Linux assets in \`almapack\`, strips debug symbols from the bundled Node.js runtime & native addons, builds AVX2 \`whisper.node\` on x86_64, and compresses RPMs with \`zstd\` and DEBs with \`xz\`
           - **Retained bundled Node.js runtime**: kept for \`better-sqlite3\` / native addon ABI compatibility
 
           Packages are built natively for **x86_64** (\`amd64\`) and **aarch64** (\`arm64\`). Pick the file matching your CPU architecture; auto-update selects the right manifest automatically.
 
           ### Downloads
-          - \`alma-desktop-${VERSION}-1-x86_64.pkg.tar.zst\` - For Arch Linux, Manjaro (x86_64)
+          - \`alma-desktop-lite-${VERSION}-1-x86_64.pkg.tar.zst\` - For Arch Linux, Manjaro (x86_64)
           - \`alma-${VERSION}-linux-x86_64.rpm\` - For Fedora / RHEL / openSUSE (x86_64)
           - \`alma-${VERSION}-linux-amd64.deb\` - For Debian / Ubuntu (amd64)
-          - \`alma-desktop-${VERSION}-1-aarch64.pkg.tar.zst\` - For Arch Linux ARM (aarch64)
+          - \`alma-desktop-lite-${VERSION}-1-aarch64.pkg.tar.zst\` - For Arch Linux ARM (aarch64)
           - \`alma-${VERSION}-linux-aarch64.rpm\` - For Fedora / RHEL / openSUSE (aarch64)
           - \`alma-${VERSION}-linux-arm64.deb\` - For Debian / Ubuntu (arm64)
 

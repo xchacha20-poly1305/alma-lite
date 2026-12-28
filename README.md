@@ -31,11 +31,11 @@ Upstream Alma (`alma-native`) bundles several standalone third-party CLI tools a
 
 | Distribution | Format | Package Name | Hard Dependencies |
 |---|---|---|---|
-| Arch Linux / Manjaro | Pacman (`.pkg.tar.zst`) | `alma-desktop` | `gtk3`, `webkit2gtk-4.1` |
+| Arch Linux / Manjaro | Pacman (`.pkg.tar.zst`) | `alma-desktop-lite` | `gtk3`, `webkit2gtk-4.1` |
 | Fedora / RHEL / openSUSE | RPM (`.rpm`) | `alma` | `gtk3`, `webkit2gtk4.1` |
 | Debian / Ubuntu | DEB (`.deb`) | `alma` | `libgtk-3-0 \| libgtk-3-0t64`, `libwebkit2gtk-4.1-0` |
 
-> **Why `alma-desktop` on Arch Linux?** The package name `alma` is already used on the AUR by an unrelated Arch Linux live-USB tool. `alma-desktop` declares `conflicts`/`replaces` for `alma-system`, `alma-desktop-bin`, and `alma-appimage`.
+> **Why `alma-desktop-lite` on Arch Linux?** Both `alma` (an unrelated Arch Linux live-USB tool) and `alma-desktop` (repackaged from the official release) are already taken on the AUR. `alma-desktop-lite` declares `conflicts`/`replaces` for `alma-system`, `alma-desktop`, `alma-desktop-bin`, and `alma-appimage`.
 
 ### Architectures
 
@@ -50,8 +50,8 @@ Upstream Alma (`alma-native`) bundles several standalone third-party CLI tools a
 # Optional: install system tools you use
 sudo pacman -S bun uv
 
-wget https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download/alma-desktop-VERSION-1-x86_64.pkg.tar.zst
-sudo pacman -U alma-desktop-VERSION-1-x86_64.pkg.tar.zst
+wget https://github.com/xchacha20-poly1305/alma-lite/releases/latest/download/alma-desktop-lite-VERSION-1-x86_64.pkg.tar.zst
+sudo pacman -U alma-desktop-lite-VERSION-1-x86_64.pkg.tar.zst
 ```
 
 ### Fedora / RHEL / openSUSE
