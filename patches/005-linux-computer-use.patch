@@ -1702,17 +1702,7 @@ diff --git a/server-go/internal/herdr/skillinstall_test.go b/server-go/internal/
 index 8c47e85..c77f84e 100644
 --- a/server-go/internal/herdr/skillinstall_test.go
 +++ b/server-go/internal/herdr/skillinstall_test.go
-@@ -117,6 +117,9 @@ func TestSkillTextsMirrorNode(t *testing.T) {
- 	if got := tsTemplate(t, filepath.Join(root, "herdr", "cu-skill.ts"), "CU_SKILL", subs); got != ComputerUseSkill {
- 		t.Errorf("ComputerUseSkill differs from CU_SKILL:\n%s", firstDiff(got, ComputerUseSkill))
- 	}
-+	if got := tsTemplate(t, filepath.Join(root, "herdr", "cu-skill.ts"), "CU_SKILL_LINUX", subs); got != ComputerUseSkillLinux {
-+		t.Errorf("ComputerUseSkillLinux differs from CU_SKILL_LINUX:\n%s", firstDiff(got, ComputerUseSkillLinux))
-+	}
- 	// agentSkillDirs' folders, in its order.
- 	for _, want := range []string{
- 		"add(env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), 'skills');",
-@@ -442,6 +445,10 @@ func TestComputerUseSkill(t *testing.T) {
+@@ -442,18 +442,40 @@ func TestComputerUseSkill(t *testing.T) {
  		t.Fatal("written where Alma's helper does not run")
  	}
  	cuSkill(t, true)
@@ -1723,7 +1713,7 @@ index 8c47e85..c77f84e 100644
  	SyncAgentSkills(true, nil, dirs)
  	if b, _ := os.ReadFile(file); string(b) != ComputerUseSkill {
  		t.Fatal("not written on a Mac")
-@@ -449,6 +456,16 @@ func TestComputerUseSkill(t *testing.T) {
+ 	}
  	if p := BootSkillsPending(h, func(string) string { return "" }, nil); len(p) != 0 {
  		t.Fatal("pending after install:", p)
  	}
@@ -1740,6 +1730,19 @@ index 8c47e85..c77f84e 100644
  	SyncAgentSkills(false, nil, dirs)
  	if _, err := os.Stat(file); err == nil {
  		t.Fatal("left after turning the skills off")
+ 	}
+ }
++
++func TestComputerUseSkillLinuxMirrorsNode(t *testing.T) {
++	root := filepath.Join("..", "..", "..", "electron")
++	subs := map[string]string{"MARKER": Marker, "SEND_SKILL_NAME": SendSkillName}
++	if got := tsTemplate(t, filepath.Join(root, "herdr", "cu-skill.ts"), "CU_SKILL_LINUX", subs); got != ComputerUseSkillLinux {
++		t.Errorf("ComputerUseSkillLinux differs from CU_SKILL_LINUX:\n%s", firstDiff(got, ComputerUseSkillLinux))
++	}
++}
+ 
+ // A skill turned off on its own (general.agentSkillsOff) is not installed
+ // and Alma's copy of it goes; the others stay (Discord: royce).
 diff --git a/server-go/internal/server/g22_paths.go b/server-go/internal/server/g22_paths.go
 index 66455ea..b141faf 100644
 --- a/server-go/internal/server/g22_paths.go

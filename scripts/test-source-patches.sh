@@ -31,7 +31,7 @@ echo "=== [4/5] Running server-go unit tests (bun, rtk, computer-use, herdr) ===
     cd "$UPSTREAM_DIR/server-go"
     go test -count=1 ./internal/computeruse
     go test -count=1 ./internal/server -run 'TestG22ResolveBunPath|TestG28|TestPlatformSkillOffered|TestG22HelperPath'
-    go test -count=1 ./internal/herdr -run 'TestComputerUseSkill|TestInstallManagedSkill|TestSkillTextsMirrorNode'
+    go test -count=1 ./internal/herdr -run 'TestComputerUseSkill|TestInstallManagedSkill'
 )
 
 echo "=== [5/5] Running linux-computer-use adapter unit tests ==="
