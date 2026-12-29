@@ -1,8 +1,8 @@
 diff --git a/bin/alma b/bin/alma
-index fe92065..efc916f 100755
+index 19d5db77..7e8dc233 100755
 --- a/bin/alma
 +++ b/bin/alma
-@@ -14874,12 +14874,12 @@ Options:
+@@ -15172,12 +15172,12 @@ Options:
          const asJson = hasFlag('json');
  
          if (!subcmd || subcmd === 'help') {
@@ -19,7 +19,7 @@ index fe92065..efc916f 100755
    alma cu list_apps [--days=14]       Running + recently-used apps (w/ freq)
    alma cu apps [--json]               Running apps only (legacy)
    alma cu windows <bundle|pid>        List AX windows of an app
-@@ -14929,26 +14929,72 @@ stale across turns, so the screenshot is your visual anchor.
+@@ -15227,26 +15227,72 @@ stale across turns, so the screenshot is your visual anchor.
              if (!status.available) {
                  console.log('helper:    NOT FOUND');
                  console.log('platform: ', status.platform);
@@ -101,7 +101,7 @@ index fe92065..efc916f 100755
          }
  
 diff --git a/desktop-native/internal/api/settings_computeruse.go b/desktop-native/internal/api/settings_computeruse.go
-index 89a5b80..b1d3ad3 100644
+index 89a5b80b..b1d3ad31 100644
 --- a/desktop-native/internal/api/settings_computeruse.go
 +++ b/desktop-native/internal/api/settings_computeruse.go
 @@ -15,6 +15,20 @@ type CUStatus struct {
@@ -161,79 +161,20 @@ index 89a5b80..b1d3ad3 100644
  
  // CURevoke is DELETE /api/computer-use/approvals/:bundleId.
 diff --git a/desktop-native/internal/app/settings_computeruse.go b/desktop-native/internal/app/settings_computeruse.go
-index e932343..2721205 100644
+index 7f05dbeb..9447bf7d 100644
 --- a/desktop-native/internal/app/settings_computeruse.go
 +++ b/desktop-native/internal/app/settings_computeruse.go
-@@ -3,6 +3,7 @@ package app
+@@ -1,7 +1,9 @@
+ package app
+ 
  import (
- 	"fmt"
++	"fmt"
  	"math"
 +	"runtime"
  	"strings"
  	"time"
  
-@@ -157,8 +158,15 @@ func (a *App) settingsComputerUse(c *ui.Context, p *theme.Palette) {
- 					ui.Icon(c, siCUCpu).Size(13, 13).TextColor(p.MutedForeground)
- 					g4Text(c, g4T("settings.computerUse.title", "Computer Use"), 13, dnLH(13), 500, p.Foreground)
- 				})
--				g4Rich(c, textSm, 16.25, p.MutedForeground,
--					g4T("settings.computerUse.desc1", ""), "`Alma Computer Use.app`", g4T("settings.computerUse.desc2", ""))
-+				if runtime.GOOS == "linux" {
-+					g4Rich(c, textSm, 16.25, p.MutedForeground,
-+						g4T("settings.computerUse.descLinux1", "Lets Alma drive native Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using the bundled helper ("),
-+						"`alma-computer-use`",
-+						g4T("settings.computerUse.descLinux2", ")."))
-+				} else {
-+					g4Rich(c, textSm, 16.25, p.MutedForeground,
-+						g4T("settings.computerUse.desc1", ""), "`Alma Computer Use.app`", g4T("settings.computerUse.desc2", ""))
-+				}
- 			})
- 
- 			// Helper status
-@@ -168,6 +176,9 @@ func (a *App) settingsComputerUse(c *ui.Context, p *theme.Palette) {
- 					ui.Row(c).Gap(sgIconX).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
- 						cuStatusIcon(c, p, available)
- 						path := g4T("settings.computerUse.helperPathMissing", "(not found — run `pnpm build:computer-use`)")
-+						if runtime.GOOS == "linux" {
-+							path = g4T("settings.computerUse.helperPathMissingLinux", "(not found — reinstall Alma with resources/computer-use/alma-computer-use)")
-+						}
- 						if st.helper != nil && st.helper.HelperPath != nil {
- 							path = *st.helper.HelperPath
- 						}
-@@ -189,10 +200,15 @@ func (a *App) settingsComputerUse(c *ui.Context, p *theme.Palette) {
- 							cuStatusIcon(c, p, ok)
- 						})
- 					}
--					perm(g4T("settings.computerUse.accessibility", "Accessibility"), st.perms != nil && st.perms.Accessibility)
--					perm(g4T("settings.computerUse.screenRecording", "Screen Recording"), st.perms != nil && st.perms.ScreenRecording)
-+					if runtime.GOOS == "linux" {
-+						perm(g4T("settings.computerUse.accessibilityLinux", "Accessibility (AT-SPI)"), st.perms != nil && st.perms.Accessibility)
-+						perm(g4T("settings.computerUse.screenInputLinux", "Screen & Input"), st.perms != nil && st.perms.ScreenRecording)
-+					} else {
-+						perm(g4T("settings.computerUse.accessibility", "Accessibility"), st.perms != nil && st.perms.Accessibility)
-+						perm(g4T("settings.computerUse.screenRecording", "Screen Recording"), st.perms != nil && st.perms.ScreenRecording)
-+					}
- 				})
--				if st.perms != nil && st.perms.FocusGuard != nil && st.perms.FocusGuard.ArmFailures > 0 {
-+				if runtime.GOOS != "linux" && st.perms != nil && st.perms.FocusGuard != nil && st.perms.FocusGuard.ArmFailures > 0 {
- 					sgNote(c, p.Destructive.Alpha(0.4), p.Destructive.Alpha(0.1)).Children(func() {
- 						ui.Icon(c, siCUShieldAlert).Size(11.375, 11.375).TextColor(p.Destructive).Margin(sgNoteIconY, 0, 0, 0).Shrink(0)
- 						ui.Column(c).Gap(sgTextY).Shrink(1).MinWidth(0).Children(func() {
-@@ -206,8 +222,12 @@ func (a *App) settingsComputerUse(c *ui.Context, p *theme.Palette) {
- 					if st.granting {
- 						icon = siLoaderCircle
- 					}
-+					grantLabel := g4T("settings.computerUse.triggerAxDialog", "Trigger AX dialog")
-+					if runtime.GOOS == "linux" {
-+						grantLabel = g4T("settings.computerUse.setupDesktop", "Setup desktop")
-+					}
- 					if g4Btn(c.Key("cu-grant"), p, g4B{v: g4Outline, sm: true, icon: icon, iconSize: 11.375, gap: 9.75, spin: st.granting,
--						label: g4T("settings.computerUse.triggerAxDialog", "Trigger AX dialog"), disabled: st.granting}).Clicked() && !st.granting {
-+						label: grantLabel, disabled: st.granting}).Clicked() && !st.granting {
- 						a.cuGrant(st)
- 					}
- 					if g4Btn(c.Key("cu-refresh"), p, g4B{v: g4Outline, sm: true, icon: siCURefreshCw, iconSize: 11.375, gap: 9.75,
-@@ -361,10 +381,27 @@ func (a *App) cuGrant(st *cuState) {
+@@ -180,10 +182,27 @@ func (a *App) cuGrant(st *cuState) {
  	st.granting = true
  	client, ctx := a.client, a.ctx
  	go func() {
@@ -262,7 +203,7 @@ index e932343..2721205 100644
  				return
  			}
  			// Give the user a beat to react to the macOS dialog, then poll.
-@@ -412,15 +449,51 @@ func (a *App) cuRunTest(st *cuState) {
+@@ -231,15 +250,51 @@ func (a *App) cuRunTest(st *cuState) {
  			}
  			bits := []string{g4T("settings.computerUse.helperAlive", "✓ Helper v{{version}} alive (uptime {{uptime}}s)",
  				"version", pg.Version, "uptime", pg.UptimeS)}
@@ -322,8 +263,77 @@ index e932343..2721205 100644
  			}
  			return strings.Join(bits, "\n")
  		}()
+@@ -247,10 +302,14 @@ func (a *App) cuRunTest(st *cuState) {
+ 	}()
+ }
+ 
+-// cuSetup is what Computer Use stands on: the helper, its two macOS
++// cuSetup is what Computer Use stands on: the helper, its two platform
+ // permissions, and a check of all three.
+ func (a *App) cuSetup(c *ui.Context, p *theme.Palette, st *cuState) {
+-	helper := sRowSpec{title: g4T("settings.computerUse.helperSection", "Helper"), desc: g4T("settings.computerUse.helperDesc", ""), control: func() {
++	helperDesc := g4T("settings.computerUse.helperDesc", "")
++	if runtime.GOOS == "linux" {
++		helperDesc = g4T("settings.computerUse.helperDescLinux", "Drives Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using alma-computer-use.")
++	}
++	helper := sRowSpec{title: g4T("settings.computerUse.helperSection", "Helper"), desc: helperDesc, control: func() {
+ 		switch {
+ 		case st.ping != nil:
+ 			sValue(c, p, g4T("settings.computerUse.helperRunning", "Running · v{{version}}", "version", st.ping.Version))
+@@ -259,11 +318,19 @@ func (a *App) cuSetup(c *ui.Context, p *theme.Palette, st *cuState) {
+ 		}
+ 	}}
+ 	if st.helper != nil && !st.helper.Available {
+-		helper.alert = g4T("settings.computerUse.helperPathMissing", "")
++		if runtime.GOOS == "linux" {
++			helper.alert = g4T("settings.computerUse.helperPathMissingLinux", "(not found — reinstall Alma with resources/computer-use/alma-computer-use)")
++		} else {
++			helper.alert = g4T("settings.computerUse.helperPathMissing", "")
++		}
+ 	}
+ 	sRowOf(c.Key("helper"), p, helper)
+ 
+ 	pm := st.perms
++	allowLabel := g4T("settings.computerUse.allow", "Allow…")
++	if runtime.GOOS == "linux" {
++		allowLabel = g4T("settings.computerUse.setupDesktop", "Setup desktop")
++	}
+ 	perm := func(id, label, alert string, ok bool, give func()) {
+ 		sRowOf(c.Key(id), p, sRowSpec{title: label, alert: alert, control: func() {
+ 			if pm == nil {
+@@ -273,19 +340,24 @@ func (a *App) cuSetup(c *ui.Context, p *theme.Palette, st *cuState) {
+ 				sValue(c, p, g4T("settings.computerUse.allowed", "Allowed"))
+ 				return
+ 			}
+-			if sButton(c.Key("allow"), p, btnOutlineSm, g4T("settings.computerUse.allow", "Allow…"), st.granting).Clicked() {
++			if sButton(c.Key("allow"), p, btnOutlineSm, allowLabel, st.granting).Clicked() {
+ 				give()
+ 			}
+ 		}})
+ 	}
+ 	guard := ""
+-	if pm != nil && pm.FocusGuard != nil && pm.FocusGuard.ArmFailures > 0 {
++	if runtime.GOOS != "linux" && pm != nil && pm.FocusGuard != nil && pm.FocusGuard.ArmFailures > 0 {
+ 		guard = g4T("settings.computerUse.focusGuardBody", "")
+ 	}
+-	perm("cu-ax", g4T("settings.computerUse.accessibility", "Accessibility"), guard, pm != nil && pm.Accessibility, func() { a.cuGrant(st) })
+-	perm("cu-sr", g4T("settings.computerUse.screenRecording", "Screen Recording"), "", pm != nil && pm.ScreenRecording, func() {
+-		openExternal(permPrivacyPaneURL("Privacy_ScreenCapture"))
+-	})
++	if runtime.GOOS == "linux" {
++		perm("cu-ax", g4T("settings.computerUse.accessibilityLinux", "Accessibility (AT-SPI)"), "", pm != nil && pm.Accessibility, func() { a.cuGrant(st) })
++		perm("cu-sr", g4T("settings.computerUse.screenInputLinux", "Screen & Input"), "", pm != nil && pm.ScreenRecording, func() { a.cuGrant(st) })
++	} else {
++		perm("cu-ax", g4T("settings.computerUse.accessibility", "Accessibility"), guard, pm != nil && pm.Accessibility, func() { a.cuGrant(st) })
++		perm("cu-sr", g4T("settings.computerUse.screenRecording", "Screen Recording"), "", pm != nil && pm.ScreenRecording, func() {
++			openExternal(permPrivacyPaneURL("Privacy_ScreenCapture"))
++		})
++	}
+ 
+ 	check := sRowSpec{title: g4T("settings.computerUse.testMySetup", "Test my setup"), control: func() {
+ 		if mgBtn(c.Key("cu-test"), p, btnOpt{V: btnOutlineSm, Label: g4T("settings.computerUse.test", "Test"), Spin: st.testBusy, Disabled: st.testBusy}).Clicked() && !st.testBusy {
 diff --git a/desktop-native/internal/app/winmac_gates.go b/desktop-native/internal/app/winmac_gates.go
-index 392d04e..197c1a2 100644
+index 392d04e4..197c1a21 100644
 --- a/desktop-native/internal/app/winmac_gates.go
 +++ b/desktop-native/internal/app/winmac_gates.go
 @@ -6,16 +6,17 @@ import (
@@ -350,7 +360,7 @@ index 392d04e..197c1a2 100644
  }
  
 diff --git a/desktop-native/internal/app/winmac_gates_test.go b/desktop-native/internal/app/winmac_gates_test.go
-index 40766f7..41fc932 100644
+index 40766f78..41fc932a 100644
 --- a/desktop-native/internal/app/winmac_gates_test.go
 +++ b/desktop-native/internal/app/winmac_gates_test.go
 @@ -7,10 +7,17 @@ import (
@@ -389,17 +399,16 @@ index 40766f7..41fc932 100644
  		if !settingsTabShownOn("windows", id) {
  			t.Errorf("%s hidden on Windows", id)
 diff --git a/desktop-native/internal/i18n/locales/en.json b/desktop-native/internal/i18n/locales/en.json
-index 2726ea6..a17c7b3 100644
+index 5ff37360..cccd9e26 100644
 --- a/desktop-native/internal/i18n/locales/en.json
 +++ b/desktop-native/internal/i18n/locales/en.json
-@@ -3180,7 +3180,18 @@
-             "revoke": "Revoke",
-             "revokeTitle": "Revoke approval?",
-             "revokeDesc1": "Alma will no longer be allowed to drive ",
--            "revokeDesc2": " until you approve it again."
-+            "revokeDesc2": " until you approve it again.",
-+            "descLinux1": "Lets Alma drive native Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using the bundled helper (",
-+            "descLinux2": ").",
+@@ -2853,7 +2853,17 @@
+             "helperMissing": "Not found",
+             "allowed": "Allowed",
+             "allow": "Allow…",
+-            "test": "Test"
++            "test": "Test",
++            "helperDescLinux": "Drives Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using alma-computer-use.",
 +            "helperPathMissingLinux": "(not found — reinstall Alma with resources/computer-use/alma-computer-use)",
 +            "accessibilityLinux": "Accessibility (AT-SPI)",
 +            "screenInputLinux": "Screen & Input",
@@ -413,17 +422,16 @@ index 2726ea6..a17c7b3 100644
          "activityRecorder": {
              "justNow": "just now",
 diff --git a/desktop-native/internal/i18n/locales/ja.json b/desktop-native/internal/i18n/locales/ja.json
-index a65c90d..63aeaa8 100644
+index ce2b024f..73288c8d 100644
 --- a/desktop-native/internal/i18n/locales/ja.json
 +++ b/desktop-native/internal/i18n/locales/ja.json
-@@ -3132,7 +3132,18 @@
-             "revoke": "取り消し",
-             "revokeTitle": "承認を取り消しますか？",
-             "revokeDesc1": "Alma は ",
--            "revokeDesc2": " を再承認するまで操作できなくなります。"
-+            "revokeDesc2": " を再承認するまで操作できなくなります。",
-+            "descLinux1": "Alma が同梱のヘルパー（",
-+            "descLinux2": "）を使い、AT-SPI・ポータル・コンポジター/X11 経由でネイティブ Linux デスクトップアプリを操作できるようにします。",
+@@ -2831,7 +2831,17 @@
+             "helperMissing": "見つかりません",
+             "allowed": "許可済み",
+             "allow": "許可…",
+-            "test": "テスト"
++            "test": "テスト",
++            "helperDescLinux": "alma-computer-use を使い、AT-SPI・ポータル・コンポジター/X11 経由で Linux デスクトップアプリを操作します。",
 +            "helperPathMissingLinux": "（見つかりません——resources/computer-use/alma-computer-use を含む Alma を再インストールしてください）",
 +            "accessibilityLinux": "アクセシビリティ (AT-SPI)",
 +            "screenInputLinux": "画面と入力",
@@ -437,17 +445,16 @@ index a65c90d..63aeaa8 100644
          "activityRecorder": {
              "justNow": "たった今",
 diff --git a/desktop-native/internal/i18n/locales/ru.json b/desktop-native/internal/i18n/locales/ru.json
-index 1680e8e..102c89e 100644
+index c81a1fd2..ad7d5407 100644
 --- a/desktop-native/internal/i18n/locales/ru.json
 +++ b/desktop-native/internal/i18n/locales/ru.json
-@@ -3178,7 +3178,18 @@
-             "revoke": "Отозвать",
-             "revokeTitle": "Отозвать одобрение?",
-             "revokeDesc1": "Alma больше не сможет управлять приложением ",
--            "revokeDesc2": ", пока вы снова его не одобрите."
-+            "revokeDesc2": ", пока вы снова его не одобрите.",
-+            "descLinux1": "Позволяет Alma управлять приложениями Linux через AT-SPI, порталы и бэкенды композитора/X11 с помощью встроенного бинарника (",
-+            "descLinux2": ").",
+@@ -2859,7 +2859,17 @@
+             "helperMissing": "Не найден",
+             "allowed": "Разрешено",
+             "allow": "Разрешить…",
+-            "test": "Проверить"
++            "test": "Проверить",
++            "helperDescLinux": "Управляет приложениями Linux через AT-SPI, порталы и бэкенды композитора/X11 с помощью alma-computer-use.",
 +            "helperPathMissingLinux": "(не найден — переустановите Alma с resources/computer-use/alma-computer-use)",
 +            "accessibilityLinux": "Универсальный доступ (AT-SPI)",
 +            "screenInputLinux": "Экран и ввод",
@@ -461,17 +468,16 @@ index 1680e8e..102c89e 100644
          "activityRecorder": {
              "justNow": "только что",
 diff --git a/desktop-native/internal/i18n/locales/zh.json b/desktop-native/internal/i18n/locales/zh.json
-index ff73ee7..6a56d48 100644
+index e09e443f..ede9d0ff 100644
 --- a/desktop-native/internal/i18n/locales/zh.json
 +++ b/desktop-native/internal/i18n/locales/zh.json
-@@ -3178,7 +3178,18 @@
-             "revoke": "撤销",
-             "revokeTitle": "撤销批准？",
-             "revokeDesc1": "Alma 将不再被允许操作 ",
--            "revokeDesc2": " ，直到你再次批准。"
-+            "revokeDesc2": " ，直到你再次批准。",
-+            "descLinux1": "让 Alma 通过 AT-SPI、Portal 和合成器/X11 后端操作原生 Linux 桌面应用，使用内置 helper（",
-+            "descLinux2": "）。",
+@@ -2851,7 +2851,17 @@
+             "helperMissing": "未找到",
+             "allowed": "已允许",
+             "allow": "授权…",
+-            "test": "测试"
++            "test": "测试",
++            "helperDescLinux": "通过 AT-SPI、Portal 和合成器/X11 后端使用 alma-computer-use 操作原生 Linux 桌面应用。",
 +            "helperPathMissingLinux": "（未找到——请重新安装包含 resources/computer-use/alma-computer-use 的 Alma）",
 +            "accessibilityLinux": "辅助功能 (AT-SPI)",
 +            "screenInputLinux": "屏幕与输入",
@@ -485,7 +491,7 @@ index ff73ee7..6a56d48 100644
          "activityRecorder": {
              "justNow": "刚刚",
 diff --git a/electron/herdr/cu-skill.ts b/electron/herdr/cu-skill.ts
-index e49de13..38c53dc 100644
+index e49de132..38c53dc7 100644
 --- a/electron/herdr/cu-skill.ts
 +++ b/electron/herdr/cu-skill.ts
 @@ -59,3 +59,63 @@ alma cu drag 100 200 400 200 --pid=4521
@@ -553,10 +559,10 @@ index e49de13..38c53dc 100644
 +    return platform === 'linux' ? CU_SKILL_LINUX : CU_SKILL;
 +}
 diff --git a/electron/herdr/index.ts b/electron/herdr/index.ts
-index 5825daf..ae7956e 100644
+index 3864ef73..1cd1b975 100644
 --- a/electron/herdr/index.ts
 +++ b/electron/herdr/index.ts
-@@ -104,7 +104,7 @@ import { PiLiveFollow, piSessionIdOf, readPiPidSession, syncPiLiveExtensions } f
+@@ -122,7 +122,7 @@ import { PiLiveFollow, piSessionIdOf, readPiPidSession, syncPiLiveExtensions } f
  import { SWARM_SKILL, SWARM_SKILL_NAME } from '../swarm/skill';
  import { LEAD_SKILL, LEAD_SKILL_NAME } from '../lead/skill';
  import { LEGION_SKILL, LEGION_SKILL_NAME } from '../legion/skill';
@@ -565,7 +571,7 @@ index 5825daf..ae7956e 100644
  import { probeCodexNoDaemon } from './codex-no-daemon';
  import {
      HerdrTaskWatches,
-@@ -5455,14 +5455,14 @@ export function syncAgentSkills(on: boolean, dirs?: string[], off: readonly stri
+@@ -5648,14 +5648,14 @@ export function syncAgentSkills(on: boolean, dirs?: string[], off: readonly stri
  }
  
  function syncSkills(on: boolean, dirs: string[], off: readonly string[]): string[] {
@@ -585,7 +591,7 @@ index 5825daf..ae7956e 100644
  }
 diff --git a/electron/mcp-servers/approval-target.test.ts b/electron/mcp-servers/approval-target.test.ts
 new file mode 100644
-index 0000000..16a8fc2
+index 00000000..16a8fc2d
 --- /dev/null
 +++ b/electron/mcp-servers/approval-target.test.ts
 @@ -0,0 +1,115 @@
@@ -706,7 +712,7 @@ index 0000000..16a8fc2
 +});
 diff --git a/electron/mcp-servers/approval-target.ts b/electron/mcp-servers/approval-target.ts
 new file mode 100644
-index 0000000..ebbd199
+index 00000000..ebbd199b
 --- /dev/null
 +++ b/electron/mcp-servers/approval-target.ts
 @@ -0,0 +1,160 @@
@@ -871,7 +877,7 @@ index 0000000..ebbd199
 +    };
 +}
 diff --git a/electron/mcp-servers/computer-use-register.ts b/electron/mcp-servers/computer-use-register.ts
-index 235e809..a46d582 100644
+index 235e8090..a46d5824 100644
 --- a/electron/mcp-servers/computer-use-register.ts
 +++ b/electron/mcp-servers/computer-use-register.ts
 @@ -106,7 +106,7 @@ function resolveNodeCommand(): { command: string; prefixArgs: string[]; env?: Re
@@ -884,7 +890,7 @@ index 235e809..a46d582 100644
      const configFile = configPath();
      let config: MCPConfig = { mcpServers: {} };
 diff --git a/electron/mcp-servers/computer-use.ts b/electron/mcp-servers/computer-use.ts
-index 4543fd1..0e5d949 100644
+index 4543fd1a..0e5d9498 100644
 --- a/electron/mcp-servers/computer-use.ts
 +++ b/electron/mcp-servers/computer-use.ts
 @@ -35,6 +35,7 @@ import {
@@ -1349,7 +1355,7 @@ index 4543fd1..0e5d949 100644
  );
  
 diff --git a/electron/skills/bundled/computer-use/SKILL.md b/electron/skills/bundled/computer-use/SKILL.md
-index cc47690..2b0ba77 100644
+index cc476901..2b0ba771 100644
 --- a/electron/skills/bundled/computer-use/SKILL.md
 +++ b/electron/skills/bundled/computer-use/SKILL.md
 @@ -1,25 +1,27 @@
@@ -1403,7 +1409,7 @@ index cc47690..2b0ba77 100644
  
  ## Troubleshooting
 diff --git a/electron/skills/skillsManager.platform.test.ts b/electron/skills/skillsManager.platform.test.ts
-index c0447ba..2809d09 100644
+index c0447baa..2809d090 100644
 --- a/electron/skills/skillsManager.platform.test.ts
 +++ b/electron/skills/skillsManager.platform.test.ts
 @@ -8,9 +8,8 @@ describe('platformSkillOffered', () => {
@@ -1420,10 +1426,10 @@ index c0447ba..2809d09 100644
      });
  });
 diff --git a/electron/skills/skillsManager.ts b/electron/skills/skillsManager.ts
-index eaaff91..fcc5fac 100644
+index 46e25568..054a0593 100644
 --- a/electron/skills/skillsManager.ts
 +++ b/electron/skills/skillsManager.ts
-@@ -154,7 +154,7 @@ function newestBundledState(states: Map<string, SkillDBState>, skill: { id: stri
+@@ -158,7 +158,7 @@ function newestBundledState(states: Map<string, SkillDBState>, skill: { id: stri
   */
  export function platformSkillOffered(platform: string, arch: string): Record<string, boolean> {
      const mac = platform === 'darwin';
@@ -1433,7 +1439,7 @@ index eaaff91..fcc5fac 100644
  
  /** Skills that hand the work to other agents; a Task subagent is not offered them (subagentSplit). */
 diff --git a/electron/tools/computerUseManager.ts b/electron/tools/computerUseManager.ts
-index b238757..739dc66 100644
+index b238757a..739dc669 100644
 --- a/electron/tools/computerUseManager.ts
 +++ b/electron/tools/computerUseManager.ts
 @@ -75,18 +75,33 @@ function resolveHelperBinary(): string | null {
@@ -1532,7 +1538,7 @@ index b238757..739dc66 100644
          const lane = await this.ensureLane(name).catch(() => null);
          if (!lane) return this.send(cmd, args, timeoutMs, signal);
 diff --git a/server-go/internal/computeruse/driver.go b/server-go/internal/computeruse/driver.go
-index e472405..75c3f3c 100644
+index e4724055..75c3f3ce 100644
 --- a/server-go/internal/computeruse/driver.go
 +++ b/server-go/internal/computeruse/driver.go
 @@ -47,6 +47,11 @@ func (d *Driver) goos() string {
@@ -1566,7 +1572,7 @@ index e472405..75c3f3c 100644
  	}
  	c, res, deferred := d.connect(ctx)
 diff --git a/server-go/internal/computeruse/driver_test.go b/server-go/internal/computeruse/driver_test.go
-index 1783269..e129e82 100644
+index 17832691..e129e82e 100644
 --- a/server-go/internal/computeruse/driver_test.go
 +++ b/server-go/internal/computeruse/driver_test.go
 @@ -198,12 +198,17 @@ func TestB69Activity(t *testing.T) {
@@ -1601,7 +1607,7 @@ index 1783269..e129e82 100644
  	h.info.HelperPath = nil
  	if _, got := h.do(t, "GET", "/api/computer-use/status", ""); got != `{"available":false,"helper_path":null,"platform":"win32"}` {
 diff --git a/server-go/internal/herdr/skillinstall.go b/server-go/internal/herdr/skillinstall.go
-index 22610db..9db2910 100644
+index 6e131841..852f19e8 100644
 --- a/server-go/internal/herdr/skillinstall.go
 +++ b/server-go/internal/herdr/skillinstall.go
 @@ -36,9 +36,21 @@ const LegionSkillName = "alma-legion"
@@ -1629,7 +1635,7 @@ index 22610db..9db2910 100644
  
  // Marker is send-skill.ts MARKER: a copy without it is the user's own.
  const Marker = "<!-- alma-managed-skill: Alma keeps this file up to date. Edit a copy under another name to keep your changes. -->"
-@@ -219,7 +231,7 @@ func InstallManagedSkill(name, text string, dirs []string) []string {
+@@ -260,7 +272,7 @@ func InstallManagedSkill(name, text string, dirs []string) []string {
  func bootSkills() [][2]string {
  	s := [][2]string{{SendSkillName, SendSkill}, {SwarmSkillName, SwarmSkill}, {LeadSkillName, LeadSkill}, {LegionSkillName, LegionSkill}}
  	if ComputerUseSkillOn {
@@ -1638,7 +1644,7 @@ index 22610db..9db2910 100644
  	}
  	return s
  }
-@@ -890,3 +902,59 @@ const ComputerUseSkill = "---\n" +
+@@ -941,3 +953,59 @@ const ComputerUseSkill = "---\n" +
  	"  Accessibility (and Screen & System Audio Recording for screenshots).\n" +
  	"- Ask the user before anything that sends, buys, deletes or posts.\n" +
  	"- `alma cu help` lists every verb.\n"
@@ -1699,10 +1705,10 @@ index 22610db..9db2910 100644
 +	"- Ask the user before anything that sends, buys, deletes or posts.\n" +
 +	"- `alma cu help` lists every verb.\n"
 diff --git a/server-go/internal/herdr/skillinstall_test.go b/server-go/internal/herdr/skillinstall_test.go
-index 8c47e85..c77f84e 100644
+index 8c47e852..78954123 100644
 --- a/server-go/internal/herdr/skillinstall_test.go
 +++ b/server-go/internal/herdr/skillinstall_test.go
-@@ -442,18 +442,40 @@ func TestComputerUseSkill(t *testing.T) {
+@@ -442,6 +442,10 @@ func TestComputerUseSkill(t *testing.T) {
  		t.Fatal("written where Alma's helper does not run")
  	}
  	cuSkill(t, true)
@@ -1713,7 +1719,7 @@ index 8c47e85..c77f84e 100644
  	SyncAgentSkills(true, nil, dirs)
  	if b, _ := os.ReadFile(file); string(b) != ComputerUseSkill {
  		t.Fatal("not written on a Mac")
- 	}
+@@ -449,12 +453,30 @@ func TestComputerUseSkill(t *testing.T) {
  	if p := BootSkillsPending(h, func(string) string { return "" }, nil); len(p) != 0 {
  		t.Fatal("pending after install:", p)
  	}
@@ -1732,7 +1738,7 @@ index 8c47e85..c77f84e 100644
  		t.Fatal("left after turning the skills off")
  	}
  }
-+
+ 
 +func TestComputerUseSkillLinuxMirrorsNode(t *testing.T) {
 +	root := filepath.Join("..", "..", "..", "electron")
 +	subs := map[string]string{"MARKER": Marker, "SEND_SKILL_NAME": SendSkillName}
@@ -1740,11 +1746,12 @@ index 8c47e85..c77f84e 100644
 +		t.Errorf("ComputerUseSkillLinux differs from CU_SKILL_LINUX:\n%s", firstDiff(got, ComputerUseSkillLinux))
 +	}
 +}
- 
++
  // A skill turned off on its own (general.agentSkillsOff) is not installed
  // and Alma's copy of it goes; the others stay (Discord: royce).
+ func TestAgentSkillsOffOneByOne(t *testing.T) {
 diff --git a/server-go/internal/server/g22_paths.go b/server-go/internal/server/g22_paths.go
-index 66455ea..b141faf 100644
+index 66455ead..b141faf7 100644
 --- a/server-go/internal/server/g22_paths.go
 +++ b/server-go/internal/server/g22_paths.go
 @@ -14,9 +14,11 @@ import (
@@ -1822,7 +1829,7 @@ index 66455ea..b141faf 100644
  		}
 diff --git a/server-go/internal/server/g22_paths_test.go b/server-go/internal/server/g22_paths_test.go
 new file mode 100644
-index 0000000..ef81fe9
+index 00000000..ef81fe9b
 --- /dev/null
 +++ b/server-go/internal/server/g22_paths_test.go
 @@ -0,0 +1,44 @@
@@ -1871,10 +1878,10 @@ index 0000000..ef81fe9
 +	}
 +}
 diff --git a/server-go/internal/server/g23_bootneed.go b/server-go/internal/server/g23_bootneed.go
-index edc2076..6f871ff 100644
+index 00d27643..520fbe17 100644
 --- a/server-go/internal/server/g23_bootneed.go
 +++ b/server-go/internal/server/g23_bootneed.go
-@@ -392,9 +392,9 @@ func legacyImageRows(ctx context.Context, db *sql.DB) int {
+@@ -393,9 +393,9 @@ func legacyImageRows(ctx context.Context, db *sql.DB) int {
  }
  
  // registerComputerUse (C5) is registerComputerUseMCPServer for the native
@@ -1887,7 +1894,7 @@ index edc2076..6f871ff 100644
  	}
  	p, ok := s.nodePaths()
 diff --git a/server-go/internal/server/g24_recorder.go b/server-go/internal/server/g24_recorder.go
-index b7422ba..c6c5f93 100644
+index b7422bae..c6c5f93d 100644
 --- a/server-go/internal/server/g24_recorder.go
 +++ b/server-go/internal/server/g24_recorder.go
 @@ -153,7 +153,7 @@ func (s *Server) goRecorder(ctx context.Context) (*recorder.Recorder, error) {
@@ -1900,7 +1907,7 @@ index b7422ba..c6c5f93 100644
  		HostShot: func(ctx context.Context, maxWidth int, quality float64) ([]byte, error) {
  			if s.Capture == nil {
 diff --git a/server-go/internal/server/offergate.go b/server-go/internal/server/offergate.go
-index 9d50da5..b6fc35c 100644
+index 9d50da5a..b6fc35cf 100644
 --- a/server-go/internal/server/offergate.go
 +++ b/server-go/internal/server/offergate.go
 @@ -19,11 +19,11 @@ import (
@@ -1919,7 +1926,7 @@ index 9d50da5..b6fc35c 100644
  
  // skillOfferGate is the gate server.ts sets for the gated skill name.
 diff --git a/server-go/internal/server/offergate_test.go b/server-go/internal/server/offergate_test.go
-index 61084d2..9f85b07 100644
+index 61084d26..9f85b070 100644
 --- a/server-go/internal/server/offergate_test.go
 +++ b/server-go/internal/server/offergate_test.go
 @@ -110,7 +110,8 @@ func TestPlatformSkillOffered(t *testing.T) {
@@ -1933,17 +1940,16 @@ index 61084d2..9f85b07 100644
  		got := platformSkillOffered(c.goos, c.goarch)
  		if got["screenshot"] != c.shot || got["computer-use"] != c.cu || got["voice"] != c.voice {
 diff --git a/shared/locales/en.json b/shared/locales/en.json
-index 2726ea6..a17c7b3 100644
+index 5ff37360..cccd9e26 100644
 --- a/shared/locales/en.json
 +++ b/shared/locales/en.json
-@@ -3180,7 +3180,18 @@
-             "revoke": "Revoke",
-             "revokeTitle": "Revoke approval?",
-             "revokeDesc1": "Alma will no longer be allowed to drive ",
--            "revokeDesc2": " until you approve it again."
-+            "revokeDesc2": " until you approve it again.",
-+            "descLinux1": "Lets Alma drive native Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using the bundled helper (",
-+            "descLinux2": ").",
+@@ -2853,7 +2853,17 @@
+             "helperMissing": "Not found",
+             "allowed": "Allowed",
+             "allow": "Allow…",
+-            "test": "Test"
++            "test": "Test",
++            "helperDescLinux": "Drives Linux desktop apps via AT-SPI, portals, and compositor/X11 backends using alma-computer-use.",
 +            "helperPathMissingLinux": "(not found — reinstall Alma with resources/computer-use/alma-computer-use)",
 +            "accessibilityLinux": "Accessibility (AT-SPI)",
 +            "screenInputLinux": "Screen & Input",
@@ -1957,17 +1963,16 @@ index 2726ea6..a17c7b3 100644
          "activityRecorder": {
              "justNow": "just now",
 diff --git a/shared/locales/ja.json b/shared/locales/ja.json
-index a65c90d..63aeaa8 100644
+index ce2b024f..73288c8d 100644
 --- a/shared/locales/ja.json
 +++ b/shared/locales/ja.json
-@@ -3132,7 +3132,18 @@
-             "revoke": "取り消し",
-             "revokeTitle": "承認を取り消しますか？",
-             "revokeDesc1": "Alma は ",
--            "revokeDesc2": " を再承認するまで操作できなくなります。"
-+            "revokeDesc2": " を再承認するまで操作できなくなります。",
-+            "descLinux1": "Alma が同梱のヘルパー（",
-+            "descLinux2": "）を使い、AT-SPI・ポータル・コンポジター/X11 経由でネイティブ Linux デスクトップアプリを操作できるようにします。",
+@@ -2831,7 +2831,17 @@
+             "helperMissing": "見つかりません",
+             "allowed": "許可済み",
+             "allow": "許可…",
+-            "test": "テスト"
++            "test": "テスト",
++            "helperDescLinux": "alma-computer-use を使い、AT-SPI・ポータル・コンポジター/X11 経由で Linux デスクトップアプリを操作します。",
 +            "helperPathMissingLinux": "（見つかりません——resources/computer-use/alma-computer-use を含む Alma を再インストールしてください）",
 +            "accessibilityLinux": "アクセシビリティ (AT-SPI)",
 +            "screenInputLinux": "画面と入力",
@@ -1981,17 +1986,16 @@ index a65c90d..63aeaa8 100644
          "activityRecorder": {
              "justNow": "たった今",
 diff --git a/shared/locales/ru.json b/shared/locales/ru.json
-index 1680e8e..102c89e 100644
+index c81a1fd2..ad7d5407 100644
 --- a/shared/locales/ru.json
 +++ b/shared/locales/ru.json
-@@ -3178,7 +3178,18 @@
-             "revoke": "Отозвать",
-             "revokeTitle": "Отозвать одобрение?",
-             "revokeDesc1": "Alma больше не сможет управлять приложением ",
--            "revokeDesc2": ", пока вы снова его не одобрите."
-+            "revokeDesc2": ", пока вы снова его не одобрите.",
-+            "descLinux1": "Позволяет Alma управлять приложениями Linux через AT-SPI, порталы и бэкенды композитора/X11 с помощью встроенного бинарника (",
-+            "descLinux2": ").",
+@@ -2859,7 +2859,17 @@
+             "helperMissing": "Не найден",
+             "allowed": "Разрешено",
+             "allow": "Разрешить…",
+-            "test": "Проверить"
++            "test": "Проверить",
++            "helperDescLinux": "Управляет приложениями Linux через AT-SPI, порталы и бэкенды композитора/X11 с помощью alma-computer-use.",
 +            "helperPathMissingLinux": "(не найден — переустановите Alma с resources/computer-use/alma-computer-use)",
 +            "accessibilityLinux": "Универсальный доступ (AT-SPI)",
 +            "screenInputLinux": "Экран и ввод",
@@ -2005,17 +2009,16 @@ index 1680e8e..102c89e 100644
          "activityRecorder": {
              "justNow": "только что",
 diff --git a/shared/locales/zh.json b/shared/locales/zh.json
-index ff73ee7..6a56d48 100644
+index e09e443f..ede9d0ff 100644
 --- a/shared/locales/zh.json
 +++ b/shared/locales/zh.json
-@@ -3178,7 +3178,18 @@
-             "revoke": "撤销",
-             "revokeTitle": "撤销批准？",
-             "revokeDesc1": "Alma 将不再被允许操作 ",
--            "revokeDesc2": " ，直到你再次批准。"
-+            "revokeDesc2": " ，直到你再次批准。",
-+            "descLinux1": "让 Alma 通过 AT-SPI、Portal 和合成器/X11 后端操作原生 Linux 桌面应用，使用内置 helper（",
-+            "descLinux2": "）。",
+@@ -2851,7 +2851,17 @@
+             "helperMissing": "未找到",
+             "allowed": "已允许",
+             "allow": "授权…",
+-            "test": "测试"
++            "test": "测试",
++            "helperDescLinux": "通过 AT-SPI、Portal 和合成器/X11 后端使用 alma-computer-use 操作原生 Linux 桌面应用。",
 +            "helperPathMissingLinux": "（未找到——请重新安装包含 resources/computer-use/alma-computer-use 的 Alma）",
 +            "accessibilityLinux": "辅助功能 (AT-SPI)",
 +            "screenInputLinux": "屏幕与输入",
