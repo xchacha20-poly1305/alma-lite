@@ -20,6 +20,7 @@ Upstream Alma (`alma-native`) bundles several standalone third-party CLI tools a
   - `003-linux-auto-update.patch`: extends `desktop-native/internal/nupdate` with native **Pacman** (`pacman -U --noconfirm` via `pkexec`/`gksudo`/`kdesudo`/`beesu`, `.pkg.tar.zst` manifest matching & zstd/xz/gzip magic checks) alongside existing DEB and RPM updaters
   - `004-slim-bundled-assets.patch`: extends `almapack` to deduplicate `libonnxruntime.so.1` (~21 MB) and `resources/cli/tui.mjs` (~3.5 MB) via relative symlinks, and prune build-time C++ sources & non-Linux assets (`@fugood/whisper.node` sources, `jieba-wasm` non-Node targets, `node-pty` Windows ConPTY/sources, `@types`, and macOS/Windows `AppIcons`, ~32 MB)
   - `005-linux-computer-use.patch`: enables Linux Computer Use across the Node.js/Go servers (`computerUseManager.ts`, `computer-use.ts`, `computer-use-register.ts`, `g22_paths.go`, `driver.go`), `computer-use` & `herdr` `alma-computer-use` skills, `alma cu` CLI, and `desktop-native` **Settings → Computer Use** page (keeping Activity Recorder and `/ws/screen` on their existing Linux paths)
+  - `006-analytics-opt-in.patch`: Anonymous analytics are off by default. You can opt in under **Settings → General**. Existing preferences are preserved.
 - **Post-build optimizations**:
   - Builds the AVX2-accelerated `@fugood/whisper.node` addon on x86_64 (matching upstream dictation speed, with automatic generic x86-64 fallback)
   - Strips debug info and unneeded symbols from the bundled Node.js runtime and native addons (~17 MB)

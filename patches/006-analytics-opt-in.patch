@@ -1,0 +1,124 @@
+diff --git a/desktop-native/internal/app/a2_settings.go b/desktop-native/internal/app/a2_settings.go
+index 5ad84a98..e397a8ea 100644
+--- a/desktop-native/internal/app/a2_settings.go
++++ b/desktop-native/internal/app/a2_settings.go
+@@ -333,14 +333,11 @@ func init() {
+ 	}
+ }
+ 
+-// applyDefaultsAndNormalize's true defaults the General page reads with
+-// `!== false` (or merges in): a profile that never stored them shows on.
+ func init() {
+-	for _, k := range []string{"general.quickChatInjectScreenContext", "general.analyticsEnabled"} {
+-		if _, ok := settingsDefaults[k]; !ok {
+-			settingsDefaults[k] = true
+-		}
++	if _, ok := settingsDefaults["general.quickChatInjectScreenContext"]; !ok {
++		settingsDefaults["general.quickChatInjectScreenContext"] = true
+ 	}
++	settingsDefaults["general.analyticsEnabled"] = false
+ 	// Auto-approve is off unless stored as true: that is how the server
+ 	// decides (toolapproval.AutoApproveOn). Shown on here, it promised what
+ 	// nobody did, and every command still asked (#301; X: @T_t__biu).
+diff --git a/desktop-native/internal/app/a2_settings_test.go b/desktop-native/internal/app/a2_settings_test.go
+index e778eb4e..8c277f2b 100644
+--- a/desktop-native/internal/app/a2_settings_test.go
++++ b/desktop-native/internal/app/a2_settings_test.go
+@@ -72,9 +72,23 @@ func TestA2SearchKeywordAliases(t *testing.T) {
+ func TestA2TrueDefaults(t *testing.T) {
+ 	s := &settingsWindow{}
+ 	s.begin(map[string]any{"general": map[string]any{}})
+-	for _, k := range []string{"general.quickChatInjectScreenContext", "general.analyticsEnabled"} {
+-		if v := s.get(k); v != true {
+-			t.Errorf("%s = %v, want true", k, v)
++	if v := s.get("general.quickChatInjectScreenContext"); v != true {
++		t.Errorf("quickChatInjectScreenContext = %v, want true", v)
++	}
++}
++
++func TestA2AnalyticsOptIn(t *testing.T) {
++	const key = "general.analyticsEnabled"
++	if d, ok := settingDefault(key); !ok || d != false {
++		t.Errorf("reset default = %v (%v), want false", d, ok)
++	}
++	for _, general := range []map[string]any{
++		{}, {"analyticsEnabled": false}, {"analyticsEnabled": true},
++	} {
++		s := &settingsWindow{}
++		s.begin(map[string]any{"general": general})
++		if got, want := s.on(key), general["analyticsEnabled"] == true; got != want {
++			t.Errorf("%v shows %v, want %v", general, got, want)
+ 		}
+ 	}
+ }
+diff --git a/desktop-native/internal/app/e2e_gb1_test.go b/desktop-native/internal/app/e2e_gb1_test.go
+index fefe6f40..cd36d8a5 100644
+--- a/desktop-native/internal/app/e2e_gb1_test.go
++++ b/desktop-native/internal/app/e2e_gb1_test.go
+@@ -74,10 +74,20 @@ func gb1E2EPostProvider(t *testing.T, base string, body map[string]any) {
+ 	}
+ }
+ 
++// A fresh profile must not send even the initial pageview.
++func TestE2EGb1DefaultOff(t *testing.T) {
++	gb1CheckNoAnalytics(t, qwE2ESeed(t))
++}
++
+ // TestE2EGb1PostHog: the main window, quick chat, Settings (memory,
+ // providers) and a prompt-app runner send origin's events to /batch/.
+ func TestE2EGb1PostHog(t *testing.T) {
+ 	base := qwE2ESeed(t)
++	if err := api.NewClient(base).UpdateSettings(context.Background(), map[string]any{
++		"general": map[string]any{"analyticsEnabled": true},
++	}); err != nil {
++		t.Fatal(err)
++	}
+ 	gb1E2EPostProvider(t, base, map[string]any{
+ 		"id": "gb1oa", "name": "OpenAI", "type": "openai", "apiKey": "x", "enabled": false, "models": []string{},
+ 	})
+@@ -230,6 +240,11 @@ func TestE2EGb1OptOut(t *testing.T) {
+ 	}); err != nil {
+ 		t.Fatal(err)
+ 	}
++	gb1CheckNoAnalytics(t, base)
++}
++
++func gb1CheckNoAnalytics(t *testing.T, base string) {
++	t.Helper()
+ 	p := &pump{ch: make(chan func(), 4096)}
+ 	main := New()
+ 	main.post = p.post
+diff --git a/desktop-native/internal/app/gb1_analytics.go b/desktop-native/internal/app/gb1_analytics.go
+index 04b526a2..dbbfb9a7 100644
+--- a/desktop-native/internal/app/gb1_analytics.go
++++ b/desktop-native/internal/app/gb1_analytics.go
+@@ -144,12 +144,8 @@ func (a *App) gb1OnSettings(tree map[string]any) {
+ 	if p == nil {
+ 		return
+ 	}
+-	on := true
+-	if g, ok := tree["general"].(map[string]any); ok {
+-		if v, ok := g["analyticsEnabled"].(bool); ok && !v {
+-			on = false
+-		}
+-	}
++	general, _ := tree["general"].(map[string]any)
++	on, _ := general["analyticsEnabled"].(bool)
+ 	w := gb1WinOf(a)
+ 	p.setConsent(on, w.route(), w.windowID)
+ }
+diff --git a/desktop-native/internal/app/gb1_posthog.go b/desktop-native/internal/app/gb1_posthog.go
+index 144d946d..2866996d 100644
+--- a/desktop-native/internal/app/gb1_posthog.go
++++ b/desktop-native/internal/app/gb1_posthog.go
+@@ -10,8 +10,8 @@ package app
+ //   - Events queue (bounded) and a goroutine POSTs them in batches to
+ //     {host}/batch/; a failed batch is dropped. Capture never blocks.
+ //   - Until the first settings load the analytics preference is unknown
+-//     and events wait; general.analyticsEnabled === false drops them and
+-//     sends nothing (ConditionalPostHogProvider never mounts).
++//     and events wait. Only an explicit general.analyticsEnabled === true
++//     allows sending them. Otherwise they are dropped.
+ //   - The identity is posthog-js's persistence blob, localStorage
+ //     ph_<token>_posthog: the Electron one (imported by z1, or read from
+ //     Electron's leveldb) keeps the same distinct_id.

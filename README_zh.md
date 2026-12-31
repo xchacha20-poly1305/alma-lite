@@ -20,6 +20,7 @@
   - `003-linux-auto-update.patch`：扩展 `desktop-native/internal/nupdate`，在原有 DEB/RPM 更新器基础上新增原生 **Pacman** 自动更新支持（通过 `pkexec`/`gksudo`/`kdesudo`/`beesu` 执行 `pacman -U --noconfirm`，支持 `.pkg.tar.zst` 清单匹配与 zstd/xz/gzip 魔数校验）
   - `004-slim-bundled-assets.patch`：扩展 `almapack`，将 `libonnxruntime.so.1`（约 21 MB）与 `resources/cli/tui.mjs`（约 3.5 MB）改为相对软链去重，并清理构建期 C++ 源码与非 Linux 资产（`@fugood/whisper.node` 源码、`jieba-wasm` 非 Node 目标、`node-pty` Windows ConPTY 与源码、`@types`、macOS/Windows `AppIcons`，约 32 MB）
   - `005-linux-computer-use.patch`：在 Node.js 与 Go 服务端（`computerUseManager.ts`、`computer-use.ts`、`computer-use-register.ts`、`g22_paths.go`、`driver.go`）、`computer-use` 与 `herdr` `alma-computer-use` 技能、`alma cu` CLI 以及 `desktop-native` **设置 → Computer Use** 页面启用 Linux Computer Use（活动记录器与 `/ws/screen` 仍保持原有 Linux 实现）
+  - `006-analytics-opt-in.patch`：默认关闭匿名数据统计，可在**设置 → 通用**中手动开启。保留已保存的开关状态。
 - **构建期与后处理优化**：
   - 在 x86_64 上编译带 AVX2 加速的 `@fugood/whisper.node`（与官方语音听写速度一致，不支持 AVX2 的 CPU 自动回退通用版本）
   - 对内置 Node.js 运行时与未裁剪的原生插件执行 `strip --strip-unneeded`（约 17 MB）

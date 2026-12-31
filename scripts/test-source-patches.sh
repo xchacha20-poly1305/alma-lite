@@ -23,7 +23,7 @@ echo "=== [3/5] Running desktop-native unit tests (nupdate, sidecar, almapack, a
     go test -count=1 ./internal/nupdate -run 'TestX4|TestK2'
     go test -count=1 ./internal/sidecar -run 'TestFa6CLI'
     go test -count=1 ./cmd/almapack -run 'TestPruneNodeModules|TestRuntimePackages'
-    go test -count=1 ./internal/app -run 'TestSettingsTabShown'
+    go test -count=1 ./internal/app -run 'TestSettingsTabShown|TestA2TrueDefaults|TestA2AnalyticsOptIn|TestGb1OptOut|TestGb1PendingThenOptIn'
 )
 
 echo "=== [4/5] Running server-go unit tests (bun, rtk, computer-use, herdr) ==="

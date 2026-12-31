@@ -267,6 +267,7 @@ jobs:
 
           - **Unbundled CLI tools** (\`-vendor none\`): omits bundled \`bun\`, \`uv\`, \`rtk\`, and \`lark-cli\` so Alma resolves your host system tools via \`PATH\` (in both the Node.js and Go servers), with a clean host-delegating \`~/.local/bin/alma\` CLI wrapper
           - **Linux Computer Use**: bundles the standalone \`alma-computer-use\` Go adapter and SHA256-verified [\`agent-sh/computer-use-linux\`](https://github.com/agent-sh/computer-use-linux) ${{ fromJSON(needs.check.outputs.cu_release).tag }} binaries (\`computer-use-linux\`, \`computer-use-linux-indicator\`, \`computer-use-linux-cosmic\`) with support for KDE Plasma, GNOME Wayland, wlroots, and X11
+          - Anonymous analytics are off by default. Existing preferences are preserved.
           - **Linux in-app auto-update**: enabled across **DEB**, **RPM**, and **Pacman** (\`alma-desktop-lite\`) installs pointing to this repository's GitHub Releases
           - **Slimmed & stripped**: deduplicates \`libonnxruntime.so.1\` / \`tui.mjs\`, prunes build-time C++ sources & non-Linux assets in \`almapack\`, strips debug symbols from the bundled Node.js runtime & native addons, builds AVX2 \`whisper.node\` on x86_64, and compresses RPMs with \`zstd\` and DEBs with \`xz\`
           - **Retained bundled Node.js runtime**: kept for \`better-sqlite3\` / native addon ABI compatibility
