@@ -97,7 +97,9 @@ Linux MCP checks per-app approval before auto-launching an installed desktop app
 
 Open **Settings → Computer Use** (or run `alma cu doctor` / `alma cu grant`) to inspect AT-SPI accessibility and capture/input readiness:
 
-- **KDE Plasma Wayland**: Clicking **Setup desktop** enables AT-SPI accessibility if needed. On the first portal pointer/keyboard action, KDE displays a RemoteDesktop consent dialog once; `alma-computer-use` sets `COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP=1` by default so the grant persists across restarts.
+On the first permission check or desktop interaction, the Linux helper tries to enable AT-SPI for the current desktop session if it is off. It does this once per helper process. If setup fails, click **Setup desktop** or run `alma cu grant`. Restart already-open apps if their accessibility trees stay empty.
+
+- **KDE Plasma Wayland**: On the first portal pointer/keyboard action, KDE displays a RemoteDesktop consent dialog once; `alma-computer-use` sets `COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP=1` by default so the grant persists across restarts.
 - **GNOME Wayland**: Clicking **Setup desktop** invokes `setup_accessibility` and `setup_window_targeting` to install the GNOME Shell window-targeting extension. Log out and back in once if prompted (`requires_shell_reload`).
 - **wlroots (Sway / Hyprland / niri) & X11**: Install optional helpers (`grim`/`wtype`/`ydotool` for wlroots/Wayland, `xdotool`/`wmctrl` for X11) if needed by your compositor.
 

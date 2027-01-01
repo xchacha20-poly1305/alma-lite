@@ -61,6 +61,7 @@ func errAppNotFound(q string) error {
 
 // Config configures a Translator.
 type Config struct {
+	AutoA11y      bool
 	Version       string
 	DesktopDirs   []string
 	LensEnabled   *bool
@@ -114,6 +115,8 @@ type ShotMapping struct {
 // Translator translates Alma Computer Use Unix-socket daemon commands into
 // computer-use-linux MCP tool calls.
 type Translator struct {
+	autoA11y      bool
+	a11yOnce      sync.Once
 	caller        MCPCaller
 	version       string
 	startedAt     time.Time
@@ -170,6 +173,7 @@ func New(caller MCPCaller, cfg Config) *Translator {
 		launchPolls = 6
 	}
 	return &Translator{
+		autoA11y:      cfg.AutoA11y,
 		caller:        caller,
 		version:       ver,
 		startedAt:     time.Now(),
@@ -192,6 +196,15 @@ func (t *Translator) Dispatch(ctx context.Context, cmd string, args map[string]a
 	if args == nil {
 		args = map[string]any{}
 	}
+	// Enable the session flag before doctor or the first desktop operation.
+	// Settings polls every 15s. Don't undo a subsequent manual disable on each poll.
+	switch cmd {
+	case "permissions", "apps", "list_apps", "launch_app", "windows", "snap", "get_app_state",
+		"click", "perform_secondary_action", "drag", "type", "type_text", "press", "press_key",
+		"set_value", "scroll", "raise":
+		t.enableA11yOnce(ctx)
+	}
+
 	switch cmd {
 	case "ping":
 		return t.handlePing(), nil

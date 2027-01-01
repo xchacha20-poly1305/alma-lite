@@ -3,12 +3,28 @@ package translate
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 )
 
 const a11yCmdTimeout = 2 * time.Second
+
+func (t *Translator) enableA11yOnce(ctx context.Context) {
+	if !t.autoA11y {
+		return
+	}
+	t.a11yOnce.Do(func() {
+		enabled, known := t.a11yStatusGet(ctx)
+		if !known || enabled {
+			return
+		}
+		if err := t.a11yStatusSet(ctx, true); err != nil {
+			fmt.Fprintf(os.Stderr, "Could not enable AT-SPI: %v\n", err)
+		}
+	})
+}
 
 // defaultGetA11yStatus queries the session D-Bus property
 // org.a11y.Status.IsEnabled on org.a11y.Bus /org/a11y/bus.

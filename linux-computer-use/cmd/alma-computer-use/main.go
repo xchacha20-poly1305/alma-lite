@@ -84,6 +84,7 @@ func runDaemon(args []string) error {
 	translator := translate.New(bridge, translate.Config{
 		Version:     Version,
 		LensEnabled: &lensEnabled,
+		AutoA11y:    true,
 	})
 
 	var idleTimeout time.Duration

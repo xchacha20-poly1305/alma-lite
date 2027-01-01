@@ -97,7 +97,9 @@ Linux MCP 自动启动已安装的桌面应用前会检查应用授权。只读�
 
 打开 **设置 → Computer Use**（或运行 `alma cu doctor` / `alma cu grant`）可查看 AT-SPI 无障碍与截图/输入就绪状态：
 
-- **KDE Plasma Wayland**：点击 **Setup desktop**（设置桌面环境）按需启用 AT-SPI 无障碍。首次触发门户键鼠操作时 KDE 会弹出一次 RemoteDesktop 授权确认；`alma-computer-use` 默认设置 `COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP=1` 以持久化授权，重启后无需反复确认。
+Linux 助手首次检查权限或操作桌面时，如果检测到当前桌面会话的 AT-SPI 已关闭，会自动尝试开启。每个助手进程只尝试一次。如果失败，可点击 **配置桌面环境** 或运行 `alma cu grant`。如果已打开的应用仍然没有无障碍树，请重启对应应用。
+
+- **KDE Plasma Wayland**：首次触发门户键鼠操作时 KDE 会弹出一次 RemoteDesktop 授权确认；`alma-computer-use` 默认设置 `COMPUTER_USE_LINUX_PERSIST_REMOTE_DESKTOP=1` 以持久化授权，重启后无需反复确认。
 - **GNOME Wayland**：点击 **Setup desktop** 会调用 `setup_accessibility` 与 `setup_window_targeting` 安装 GNOME Shell 窗口定位扩展。若提示 `requires_shell_reload`，注销并重新登录一次即可生效。
 - **wlroots（Sway / Hyprland / niri）与 X11**：按需安装可选辅助工具（wlroots/Wayland：`grim`、`wtype`、`ydotool`；X11：`xdotool`、`wmctrl`）。
 
