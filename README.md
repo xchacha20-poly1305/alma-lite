@@ -107,7 +107,7 @@ On the first permission check or desktop interaction, the Linux helper tries to 
 
 ## Auto-Update
 
-Packages built by this repository point `/opt/alma/app-update.yml` at `xchacha20-poly1305/alma-lite` GitHub Releases (with matching `latest-linux.yml`, `latest-linux-arm64.yml`, and `.blockmap` files):
+Packages built by this repository point `/opt/alma/app-update.yml` at `xchacha20-poly1305/alma-lite` GitHub Releases (with matching `latest-linux.yml` and `latest-linux-arm64.yml` manifests):
 
 ```yaml
 provider: generic
@@ -132,7 +132,7 @@ product: alma-native
 1. **Scheduled Check** — GitHub Actions checks `yetone/alma` for new `v*` release tags every 6 hours.
 2. **Clone & Patch** — Clones `yetone/alma` at `v<version>`, applies `patches/*.patch`, and runs targeted Go unit tests (`scripts/test-source-patches.sh`).
 3. **Native Matrix Source Build** — Builds natively in parallel on `ubuntu-latest` (`amd64`) and `ubuntu-26.04-arm` (`arm64`) using `scripts/build-from-source.sh` (`pnpm build:server`, `build:tui`, `build:computer-use-mcp`, AVX2 `whisper.node` on x86_64, `almapack -vendor none -self-test`, plus compiling `linux-computer-use/` and fetching SHA256-verified `computer-use-linux` binaries).
-4. **Strip & Package** — Strips unstripped ELF symbols (`scripts/strip-binaries.sh`) and builds reproducible Pacman, RPM (`zstd`), and DEB (`xz`) packages with `nfpm` using `SOURCE_DATE_EPOCH` from the upstream tag commit timestamp, plus `.blockmap` files and `latest-linux*.yml`.
+4. **Strip & Package** — Strips unstripped ELF symbols (`scripts/strip-binaries.sh`) and builds reproducible Pacman, RPM (`zstd`), and DEB (`xz`) packages with `nfpm` using `SOURCE_DATE_EPOCH` from the upstream tag commit timestamp, plus `latest-linux*.yml`.
 5. **Release & Retention** — Publishes to GitHub Releases and retains downloadable assets for the newest 50 releases.
 
 ## Development

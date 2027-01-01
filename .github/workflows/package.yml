@@ -156,10 +156,6 @@ jobs:
           echo 'deb [trusted=yes] https://repo.goreleaser.com/apt/ /' | sudo tee /etc/apt/sources.list.d/goreleaser.list
           sudo apt-get update
           sudo apt-get install -y binutils cmake g++ make python3 tar xz-utils zstd libarchive-tools nfpm
-          npm install --prefix "$RUNNER_TEMP/app-builder-bin" app-builder-bin@4.2.0
-          APP_BUILDER_PATH=$(node -p "require('$RUNNER_TEMP/app-builder-bin/node_modules/app-builder-bin').appBuilderPath")
-          chmod +x "$APP_BUILDER_PATH"
-          echo "APP_BUILDER_PATH=$APP_BUILDER_PATH" >> "$GITHUB_ENV"
           nfpm --version
 
       - name: Verify source patches & unit tests
@@ -199,7 +195,6 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.pkg.tar.zst
-            dist/*.blockmap
           retention-days: 5
 
   release:
@@ -293,7 +288,6 @@ jobs:
           ### Auto-Update Metadata
           - \`latest-linux.yml\` - Update manifest for x86_64 / amd64 installs
           - \`latest-linux-arm64.yml\` - Update manifest for arm64 / aarch64 installs
-          - \`*.blockmap\` - Differential update metadata for each published package file
 
           For installation instructions, see the [README](https://github.com/${{ github.repository }}).
           EOF
@@ -305,7 +299,6 @@ jobs:
             dist/*.deb \
             dist/*.rpm \
             dist/*.pkg.tar.zst \
-            dist/*.blockmap \
             dist/latest-linux*.yml
 
       - name: Prune old release assets
@@ -329,9 +322,3 @@ jobs:
           echo "| Package | Size |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---------|------|" >> "$GITHUB_STEP_SUMMARY"
           ls -lh dist/*.{deb,rpm,pkg.tar.zst} 2>/dev/null | awk '{printf "| %s | %s |\n", $9, $5}' >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "### Generated Blockmaps" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Blockmap | Size |" >> "$GITHUB_STEP_SUMMARY"
-          echo "|----------|------|" >> "$GITHUB_STEP_SUMMARY"
-          ls -lh dist/*.blockmap 2>/dev/null | awk '{printf "| %s | %s |\n", $9, $5}' >> "$GITHUB_STEP_SUMMARY"

@@ -107,7 +107,7 @@ Linux 助手首次检查权限或操作桌面时，如果检测到当前桌面�
 
 ## 自动更新
 
-本仓库构建的包将 `/opt/alma/app-update.yml` 指向 `xchacha20-poly1305/alma-lite` 的 GitHub Releases，并附带 `latest-linux.yml`、`latest-linux-arm64.yml` 及 `.blockmap` 文件：
+本仓库构建的包将 `/opt/alma/app-update.yml` 指向 `xchacha20-poly1305/alma-lite` 的 GitHub Releases，并附带 `latest-linux.yml` 与 `latest-linux-arm64.yml` 更新清单：
 
 ```yaml
 provider: generic

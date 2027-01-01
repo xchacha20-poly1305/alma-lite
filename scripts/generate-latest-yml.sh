@@ -38,7 +38,6 @@ add_package_file() {
     local file="$2"
     local format="$3"
     local arch="$4"
-    local blockmap_file="${file}.blockmap"
 
     if [[ ! -f "$file" ]]; then
         return 0
@@ -53,18 +52,6 @@ add_package_file() {
   - url: ${url}
     sha512: ${sha512}
     size: ${size}
-EOF
-
-    if [[ -f "$blockmap_file" ]]; then
-        local blockmap_size
-        blockmap_size=$(get_size "$blockmap_file")
-        printf '    blockMapSize: %s\n' "$blockmap_size" >> "$output_file"
-    elif [[ "${SKIP_BLOCKMAP:-0}" != "1" ]]; then
-        echo "Error: Missing blockmap for $file: $blockmap_file" >&2
-        return 1
-    fi
-
-    cat >> "$output_file" << EOF
     format: ${format}
     arch: ${arch}
 EOF

@@ -11,7 +11,7 @@ The normal pipeline is:
 1. Resolve the target upstream `v<version>` tag from `yetone/alma` and clone it into `upstream/` (`--depth=1 --branch v<version>`).
 2. Run `scripts/test-source-patches.sh upstream` to verify `patches/*.patch` apply cleanly & idempotently and pass targeted Go unit tests in `desktop-native`, `server-go`, and `linux-computer-use`.
 3. Run `scripts/build-from-source.sh upstream <amd64|arm64>` to install JS deps, build `server.mjs` / workers / `tui.mjs` / `alma-computer-use-mcp.mjs`, build AVX2 `whisper.node` (on native `amd64`), run `almapack -vendor none -skip-feed` (with `-self-test` on native builds), stage the built app into `extracted/`, compile `linux-computer-use/` (`alma-computer-use`), and fetch SHA256-verified `agent-sh/computer-use-linux` binaries (`scripts/fetch-computer-use-linux.sh`) into `extracted/data/opt/alma/resources/computer-use/`.
-4. Run `scripts/build-packages.sh <version>` to strip unstripped ELF symbols (`scripts/strip-binaries.sh`) and build reproducible Pacman, RPM (`zstd`), and DEB (`xz`) packages + `.blockmap` files via `nfpm`.
+4. Run `scripts/build-packages.sh <version>` to strip unstripped ELF symbols (`scripts/strip-binaries.sh`) and build reproducible Pacman, RPM (`zstd`), and DEB (`xz`) packages via `nfpm`.
 5. Run `scripts/generate-latest-yml.sh` for release metadata (`latest-linux.yml` and `latest-linux-arm64.yml`).
 
 Steps 1-4 run natively per architecture (`ubuntu-latest` for `amd64`, `ubuntu-26.04-arm` for `arm64`) in CI. Step 5 merges both architectures into `dist/` and emits `latest-linux.yml` for x86_64 and `latest-linux-arm64.yml` for aarch64.

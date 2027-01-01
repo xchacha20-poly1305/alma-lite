@@ -69,61 +69,6 @@ set_package_type() {
     normalize_package "$app_dir/package-type"
 }
 
-prepare_app_builder_candidate() {
-    local candidate="$1"
-
-    [[ -f "$candidate" ]] || return 1
-    if [[ ! -x "$candidate" ]]; then
-        chmod +x "$candidate" 2>/dev/null || return 1
-    fi
-    echo "$candidate"
-}
-
-resolve_app_builder() {
-    local candidate
-    local npm_root
-
-    if [[ -n "${APP_BUILDER_PATH:-}" ]] && prepare_app_builder_candidate "$APP_BUILDER_PATH"; then
-        return 0
-    fi
-
-    if command -v node >/dev/null 2>&1; then
-        if candidate=$(node -p 'require("app-builder-bin").appBuilderPath' 2>/dev/null) && prepare_app_builder_candidate "$candidate"; then
-            return 0
-        fi
-
-        if command -v npm >/dev/null 2>&1; then
-            npm_root=$(npm root -g 2>/dev/null || true)
-            if [[ -n "$npm_root" ]] && candidate=$(NODE_PATH="$npm_root" node -p 'require("app-builder-bin").appBuilderPath' 2>/dev/null) && prepare_app_builder_candidate "$candidate"; then
-                return 0
-            fi
-        fi
-    fi
-
-    if command -v app-builder >/dev/null 2>&1; then
-        command -v app-builder
-        return 0
-    fi
-
-    echo "Error: app-builder not found. Install app-builder-bin or set APP_BUILDER_PATH." >&2
-    return 1
-}
-
-generate_blockmap() {
-    local package_path="$1"
-    local blockmap_path="${package_path}.blockmap"
-
-    if [[ "${SKIP_BLOCKMAP:-0}" == "1" ]]; then
-        return 0
-    fi
-
-    APP_BUILDER_PATH=$(resolve_app_builder)
-    "$APP_BUILDER_PATH" blockmap \
-        --input "$package_path" \
-        --output "$blockmap_path" >/dev/null
-    normalize_package "$blockmap_path"
-}
-
 NFPM_MTIME="$(format_epoch_rfc3339)"
 
 append_yaml_list() {
@@ -228,7 +173,6 @@ build_nfpm_package() {
         --packager "$packager" \
         --target "$target_path"
     normalize_package "$target_path"
-    generate_blockmap "$target_path"
 }
 
 echo "Building Alma Lite packages for v$VERSION ($PKG_ARCH / $DEB_ARCH)"
@@ -413,4 +357,3 @@ echo ""
 ls -lh "$PACMAN_PKG" "$RPM_PKG" "$DEB_PKG" 2>/dev/null | awk '{print "  " $9, "(" $5 ")"}'
 echo ""
 echo "Total packages in dist/: $(ls -1 dist/*.{rpm,pkg.tar.zst,deb} 2>/dev/null | wc -l)"
-echo "Total blockmaps in dist/: $(ls -1 dist/*.blockmap 2>/dev/null | wc -l)"
