@@ -18,7 +18,7 @@
   - `001-system-path-fallback.patch`：同时修复 Node.js 后端（`electron/bunPath.ts`、`electron/tools/rtkBridge.ts`、`electron/tools/shellManager.ts`）与 Go 后端（`server-go/internal/server/g22_bun.go`、`g28_bash.go`），在未内置工具时自动从 `PATH` 及常见系统目录（`/usr/bin`、`/usr/local/bin`、`~/.bun/bin`、`~/.local/bin`、`~/.cargo/bin`）查找 `bun` 和 `rtk`
   - `002-cli-wrapper-system-bun.patch`：修改 `desktop-native/internal/sidecar/fa6_cli.go`，在未内置 `bun` 时生成直接查找宿主 `bun`（缺失时回退内置 Node.js）的 `~/.local/bin/alma` 包装脚本，不再需要往 `resources/bun/bun` 塞假 shim
   - `003-linux-auto-update.patch`：扩展 `desktop-native/internal/nupdate`，在原有 DEB/RPM 更新器基础上新增原生 **Pacman** 自动更新支持（通过 `pkexec`/`gksudo`/`kdesudo`/`beesu` 执行 `pacman -U --noconfirm`，支持 `.pkg.tar.zst` 清单匹配与 zstd/xz/gzip 魔数校验）
-  - `004-slim-bundled-assets.patch`：扩展 `almapack`，将 `libonnxruntime.so.1`（约 21 MB）与 `resources/cli/tui.mjs`（约 3.5 MB）改为相对软链去重，并清理构建期 C++ 源码与非 Linux 资产（`@fugood/whisper.node` 源码、`jieba-wasm` 非 Node 目标、`node-pty` Windows ConPTY 与源码、`@types`、macOS/Windows `AppIcons`，约 32 MB）
+  - `004-slim-bundled-assets.patch`：扩展 `almapack`，用相对软链接去重 `resources/cli/tui.mjs`，清理 `@fugood/whisper.node` 源码、`node-pty` 的 Windows ConPTY 和构建文件、`@types` 及 macOS/Windows 应用图标。上游已负责删除重复的 ONNX Runtime 库和 `jieba-wasm` 的非 Node 构建产物。
   - `005-linux-computer-use.patch`：在 Node.js 与 Go 服务端（`computerUseManager.ts`、`computer-use.ts`、`computer-use-register.ts`、`g22_paths.go`、`driver.go`）、`computer-use` 与 `herdr` `alma-computer-use` 技能、`alma cu` CLI 以及 `desktop-native` **设置 → Computer Use** 页面启用 Linux Computer Use（活动记录器与 `/ws/screen` 仍保持原有 Linux 实现）
   - `006-analytics-opt-in.patch`：默认关闭匿名数据统计，可在**设置 → 通用**中手动开启。保留已保存的开关状态。
 - **构建期与后处理优化**：

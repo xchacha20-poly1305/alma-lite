@@ -1,8 +1,8 @@
 diff --git a/desktop-native/internal/sidecar/fa6_cli.go b/desktop-native/internal/sidecar/fa6_cli.go
-index 0fc50f5..f96f499 100644
+index 7a6283a..5e4397d 100644
 --- a/desktop-native/internal/sidecar/fa6_cli.go
 +++ b/desktop-native/internal/sidecar/fa6_cli.go
-@@ -67,7 +67,57 @@ func fa6CLIWrapper(bundle, home, localAppData, goos, appImage string) (path, con
+@@ -82,7 +82,57 @@ func fa6CLIWrapper(bundle, home, localAppData, goos, appImage string) (path, con
  		return filepath.Join(localAppData, "Alma", "bin", "alma.cmd"), "@echo off\r\n\"" + bun + "\" \"" + cli + "\" %*\r\n", true
  	}
  	bun := filepath.Join(res, "bun", "bun")
@@ -60,12 +60,12 @@ index 0fc50f5..f96f499 100644
 +	return strings.Join(lines, "\n")
  }
  
- // fa6PosixWrapper is cli-wrapper.ts posixCliWrapperContent: an AppImage
+ // fa6InstallExe puts the bundle's alma.exe (cmd/almaexe) into dir, with
 diff --git a/desktop-native/internal/sidecar/fa6_cli_test.go b/desktop-native/internal/sidecar/fa6_cli_test.go
-index 6c89986..1b92da1 100644
+index dd3c540..c70788e 100644
 --- a/desktop-native/internal/sidecar/fa6_cli_test.go
 +++ b/desktop-native/internal/sidecar/fa6_cli_test.go
-@@ -16,7 +16,20 @@ func TestFa6CLIWrapper(t *testing.T) {
+@@ -18,7 +18,20 @@ func TestFa6CLIWrapper(t *testing.T) {
  	_ = os.WriteFile(cli, []byte("x"), 0o644)
  	bun := filepath.Join(bundle, "resources", "bun", "bun")
  
