@@ -22,7 +22,7 @@ echo "=== [3/5] Running desktop-native unit tests (nupdate, sidecar, almapack, a
     cd "$UPSTREAM_DIR/desktop-native"
     go test -count=1 ./internal/nupdate -run 'TestX4|TestK2'
     go test -count=1 ./internal/sidecar -run 'TestFa6CLI'
-    go test -count=1 ./cmd/almapack -run 'TestPruneNodeModules|TestRuntimePackages'
+    go test -count=1 ./cmd/almapack -run 'TestPruneNodeModules|TestRuntimePackages|TestSherpaRuntimePackageIncluded'
     go test -count=1 ./internal/app -run 'TestSettingsTabShown|TestA2TrueDefaults|TestA2AnalyticsOptIn|TestGb1OptOut|TestGb1PendingThenOptIn'
 )
 
@@ -30,7 +30,7 @@ echo "=== [4/5] Running server-go unit tests (bun, rtk, computer-use, herdr) ===
 (
     cd "$UPSTREAM_DIR/server-go"
     go test -count=1 ./internal/computeruse
-    go test -count=1 ./internal/server -run 'TestG22ResolveBunPath|TestG28|TestPlatformSkillOffered|TestG22HelperPath'
+    go test -count=1 ./internal/server -run 'TestG22ResolveBunPath|TestG22TTSIdleSherpa|TestG28|TestPlatformSkillOffered|TestG22HelperPath'
     go test -count=1 ./internal/herdr -run 'TestComputerUseSkill|TestInstallManagedSkill'
 )
 

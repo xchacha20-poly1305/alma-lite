@@ -1,0 +1,325 @@
+diff --git a/desktop-native/cmd/almapack/stage.go b/desktop-native/cmd/almapack/stage.go
+index ef7b41f..0dee5e4 100644
+--- a/desktop-native/cmd/almapack/stage.go
++++ b/desktop-native/cmd/almapack/stage.go
+@@ -24,7 +24,7 @@ var defaultRuntimePackages = []string{
+ 	"better-sqlite3", "node-pty", "@napi-rs/canvas", "jieba-wasm", "font-list",
+ 	"ws", "turndown", "turndown-plugin-gfm", "discord.js", "sqlite-vec",
+ 	"bufferutil", "utf-8-validate", "@huggingface/transformers",
+-	"@mozilla/readability",
++	"@mozilla/readability", "sherpa-onnx-node",
+ }
+ 
+ // transformersCheck loads @huggingface/transformers and the natives it
+@@ -653,6 +653,21 @@ func pruneNodeModules(dir, goos, goarch string) {
+ 	// backend (~90 MB of wasm), nor its own browser builds, wasm (21 MB)
+ 	// and source maps.
+ 	os.RemoveAll(filepath.Join(dir, "onnxruntime-web"))
++	// sherpa-onnx-node pulls platform optionalDependencies (sherpa-onnx-<os>-<arch>);
++	// drop any non-target platform/arch binaries that cross-installs may leave behind.
++	sherpaOS := goos
++	if goos == "windows" {
++		sherpaOS = "win"
++	}
++	keepSherpa := "sherpa-onnx-" + sherpaOS + "-" + arch
++	if entries, err := os.ReadDir(dir); err == nil {
++		for _, e := range entries {
++			name := e.Name()
++			if strings.HasPrefix(name, "sherpa-onnx-") && name != "sherpa-onnx-node" && name != keepSherpa {
++				os.RemoveAll(filepath.Join(dir, name))
++			}
++		}
++	}
+ 	tfDist := filepath.Join(dir, "@huggingface", "transformers", "dist")
+ 	files, _ := os.ReadDir(tfDist)
+ 	for _, f := range files {
+diff --git a/desktop-native/cmd/almapack/stage_sherpa_test.go b/desktop-native/cmd/almapack/stage_sherpa_test.go
+new file mode 100644
+index 00000000..244c9671
+--- /dev/null
++++ b/desktop-native/cmd/almapack/stage_sherpa_test.go
+@@ -0,0 +1,65 @@
++package main
++
++import (
++	"os"
++	"path/filepath"
++	"slices"
++	"testing"
++)
++
++func TestSherpaRuntimePackageIncluded(t *testing.T) {
++	if !slices.Contains(defaultRuntimePackages, "sherpa-onnx-node") {
++		t.Fatal("defaultRuntimePackages missing sherpa-onnx-node")
++	}
++	repo, err := filepath.Abs(filepath.Join("..", "..", ".."))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := os.Stat(filepath.Join(repo, "scripts", "build-server-package.ts")); err != nil {
++		t.Skip("not in the Alma repo")
++	}
++	pkgs := (&packer{repo: repo}).runtimePackages()
++	if !slices.Contains(pkgs, "sherpa-onnx-node") {
++		t.Fatal("RUNTIME_PACKAGES in scripts/build-server-package.ts missing sherpa-onnx-node")
++	}
++}
++
++func TestPruneNodeModulesSherpaPlatforms(t *testing.T) {
++	nm := t.TempDir()
++	files := map[string]string{
++		"sherpa-onnx-node/sherpa-onnx.js":            "entry",
++		"sherpa-onnx-linux-x64/sherpa-onnx.node":     "linux-x64",
++		"sherpa-onnx-linux-arm64/sherpa-onnx.node":   "linux-arm64",
++		"sherpa-onnx-darwin-arm64/sherpa-onnx.node":  "darwin-arm64",
++		"sherpa-onnx-win-x64/sherpa-onnx.node":       "win-x64",
++	}
++	for rel, body := range files {
++		p := filepath.Join(nm, filepath.FromSlash(rel))
++		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
++			t.Fatal(err)
++		}
++	}
++
++	pruneNodeModules(nm, "linux", "amd64")
++
++	for _, keep := range []string{
++		"sherpa-onnx-node/sherpa-onnx.js",
++		"sherpa-onnx-linux-x64/sherpa-onnx.node",
++	} {
++		if _, err := os.Stat(filepath.Join(nm, filepath.FromSlash(keep))); err != nil {
++			t.Errorf("expected kept file missing: %s", keep)
++		}
++	}
++	for _, drop := range []string{
++		"sherpa-onnx-linux-arm64",
++		"sherpa-onnx-darwin-arm64",
++		"sherpa-onnx-win-x64",
++	} {
++		if _, err := os.Lstat(filepath.Join(nm, drop)); !os.IsNotExist(err) {
++			t.Errorf("expected pruned path still exists: %s", drop)
++		}
++	}
++}
+diff --git a/electron/tts/sherpa/models.ts b/electron/tts/sherpa/models.ts
+index eb55a6a7..47daf6d7 100644
+--- a/electron/tts/sherpa/models.ts
++++ b/electron/tts/sherpa/models.ts
+@@ -33,7 +33,11 @@ const MELO_MIRROR_URLS = [
+     'https://model-assets.yansu.app/sherpa/tts/vits-melo-tts-zh_en.tar.bz2',
+     'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-melo-tts-zh_en.tar.bz2',
+ ];
+-const SHA256_MELO_ARCHIVE = 'e58351ed7149f290a54534538badd4077cdbe6fddc964b24d0bee870415d1514';
++const SHA256_MELO_ARCHIVES = [
++    // Legacy archive hash (yansu.app mirrors) and current official k2-fsa release (updated 2026-12-22).
++    'e58351ed7149f290a54534538badd4077cdbe6fddc964b24d0bee870415d1514',
++    '826530766943389dad1512371db97997f51676922039268178105d79b5db8217',
++];
+ const ENV_MELO_URL = 'ALMA_SHERPA_TTS_MELO_URL';
+ 
+ const KOKORO_MIRROR_URLS = [
+@@ -134,7 +138,7 @@ async function downloadAsset(
+     asset: string,
+     url: string,
+     destPath: string,
+-    expectSha: string,
++    expectShas: readonly string[],
+     progress?: DownloadProgress,
+     signal?: AbortSignal
+ ): Promise<void> {
+@@ -186,11 +190,11 @@ async function downloadAsset(
+         throw err;
+     }
+ 
+-    if (expectSha) {
++    if (expectShas.length > 0) {
+         const got = hash.digest('hex');
+-        if (got !== expectSha) {
++        if (!expectShas.includes(got)) {
+             fs.rmSync(tmpPath, { force: true });
+-            throw new Error(`sha256 mismatch for ${asset}: expected ${expectSha}, got ${got}`);
++            throw new Error(`sha256 mismatch for ${asset}: expected ${expectShas.join(' or ')}, got ${got}`);
+         }
+     }
+     fs.renameSync(tmpPath, destPath);
+@@ -220,7 +224,7 @@ async function extractTarBz2(archivePath: string, destRoot: string): Promise<voi
+ interface AssetSpec {
+     dirName: string;
+     mirrors: string[];
+-    sha256: string;
++    sha256: readonly string[];
+     envVar: string;
+     root: string;
+     present: () => boolean;
+@@ -233,7 +237,7 @@ async function ensureAssets(spec: AssetSpec, progress?: DownloadProgress, signal
+     fs.mkdirSync(spec.root, { recursive: true });
+ 
+     const { urls, override } = urlsForAsset(spec.envVar, spec.mirrors);
+-    const expectSha = override ? '' : spec.sha256;
++    const expectShas = override ? [] : spec.sha256;
+     const archivePath = path.join(spec.root, spec.dirName + '.tar.bz2');
+     const assetName = `tts/${spec.dirName}.tar.bz2`;
+ 
+@@ -241,7 +245,7 @@ async function ensureAssets(spec: AssetSpec, progress?: DownloadProgress, signal
+     let downloaded = false;
+     for (const url of urls) {
+         try {
+-            await downloadAsset(assetName, url, archivePath, expectSha, progress, signal);
++            await downloadAsset(assetName, url, archivePath, expectShas, progress, signal);
+             downloaded = true;
+             break;
+         } catch (err) {
+@@ -273,7 +277,7 @@ export async function ensureMeloAssets(paths: MeloPaths, progress?: DownloadProg
+         {
+             dirName: MELO_DIR_NAME,
+             mirrors: MELO_MIRROR_URLS,
+-            sha256: SHA256_MELO_ARCHIVE,
++            sha256: SHA256_MELO_ARCHIVES,
+             envVar: ENV_MELO_URL,
+             root: paths.root,
+             present: () => meloModelPresent(paths),
+@@ -288,7 +292,7 @@ export async function ensureKokoroAssets(paths: KokoroPaths, progress?: Download
+         {
+             dirName: KOKORO_DIR_NAME,
+             mirrors: KOKORO_MIRROR_URLS,
+-            sha256: SHA256_KOKORO_ARCHIVE,
++            sha256: [SHA256_KOKORO_ARCHIVE],
+             envVar: ENV_KOKORO_URL,
+             root: paths.root,
+             present: () => kokoroModelPresent(paths),
+diff --git a/electron/tts/sherpa/worker-client.ts b/electron/tts/sherpa/worker-client.ts
+index d57b3693..773c8ece 100644
+--- a/electron/tts/sherpa/worker-client.ts
++++ b/electron/tts/sherpa/worker-client.ts
+@@ -50,7 +50,7 @@ function sherpaEntryPath(): string | null {
+               appPath.includes('app.asar') ? path.join(appPath.replace('app.asar', 'app.asar.unpacked'), rel) : '',
+               process.resourcesPath ? path.join(process.resourcesPath, 'app.asar.unpacked', rel) : '',
+           ]
+-        : [path.join(appPath, rel)];
++        : [path.join(appPath, rel), path.join(appPath, 'lib', rel)];
+     return candidates.filter(Boolean).find(p => fs.existsSync(p)) ?? null;
+ }
+ 
+diff --git a/scripts/build-server-package.ts b/scripts/build-server-package.ts
+index 40484431..d89127ff 100644
+--- a/scripts/build-server-package.ts
++++ b/scripts/build-server-package.ts
+@@ -77,6 +77,8 @@ const RUNTIME_PACKAGES = [
+     // Local memory embeddings (dynamically imported by local-embedding-service.ts);
+     // brings onnxruntime-node and sharp.
+     '@huggingface/transformers',
++    // On-device Read Aloud TTS (loaded by electron/tts/sherpa/tts-worker.cjs under bun).
++    'sherpa-onnx-node',
+ ];
+ 
+ /** Loads @huggingface/transformers and the natives it brings, as the local embedding service does. */
+diff --git a/server-go/internal/server/g22_loops.go b/server-go/internal/server/g22_loops.go
+index ee451d36..528b24cf 100644
+--- a/server-go/internal/server/g22_loops.go
++++ b/server-go/internal/server/g22_loops.go
+@@ -136,5 +136,13 @@ func (s *Server) ttsIdleSherpa() (available, ok bool) {
+ 	if !found {
+ 		return false, true
+ 	}
+-	return existsSync(filepath.Join(p.AppPath, "node_modules", "sherpa-onnx-node", "sherpa-onnx.js")), true
++	for _, entry := range []string{
++		filepath.Join(p.AppPath, "node_modules", "sherpa-onnx-node", "sherpa-onnx.js"),
++		filepath.Join(p.AppPath, "lib", "node_modules", "sherpa-onnx-node", "sherpa-onnx.js"),
++	} {
++		if existsSync(entry) {
++			return true, true
++		}
++	}
++	return false, true
+ }
+diff --git a/server-go/internal/server/g22_loops_test.go b/server-go/internal/server/g22_loops_test.go
+new file mode 100644
+index 00000000..95ddc294
+--- /dev/null
++++ b/server-go/internal/server/g22_loops_test.go
+@@ -0,0 +1,82 @@
++package server
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/yetone/alma/server-go/internal/nodechild"
++)
++
++func TestG22TTSIdleSherpa(t *testing.T) {
++	touch := func(p string) {
++		t.Helper()
++		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(p, []byte("ok"), 0o755); err != nil {
++			t.Fatal(err)
++		}
++	}
++
++	newServer := func(t *testing.T, withBun, withWorker bool, entryRel string) *Server {
++		t.Helper()
++		root := t.TempDir()
++		appDir := filepath.Join(root, "alma-server")
++		resDir := filepath.Join(appDir, "resources")
++		script := filepath.Join(appDir, "lib", "server.mjs")
++		touch(script)
++		if err := os.MkdirAll(resDir, 0o755); err != nil {
++			t.Fatal(err)
++		}
++		env := []string{
++			"ALMA_APP_PATH=" + appDir,
++			"ALMA_RESOURCES_PATH=" + resDir,
++		}
++		if withBun {
++			bunBin := filepath.Join(root, "fake-bun")
++			touch(bunBin)
++			env = append(env, "ALMA_TEST_BUN_PATH="+bunBin)
++		} else {
++			env = append(env, "ALMA_TEST_BUN_PATH="+filepath.Join(root, "missing-bun"))
++		}
++		if withWorker {
++			touch(filepath.Join(resDir, "tts", "sherpa", "tts-worker.cjs"))
++		}
++		if entryRel != "" {
++			touch(filepath.Join(appDir, filepath.FromSlash(entryRel)))
++		}
++		return &Server{
++			Child:      nodechild.New(nodechild.Config{Lazy: true}),
++			nodeScript: script,
++			nodeEnv:    env,
++		}
++	}
++
++	cases := []struct {
++		name       string
++		withBun    bool
++		withWorker bool
++		entryRel   string
++		wantAvail  bool
++	}{
++		{"lib/node_modules layout (almapack)", true, true, "lib/node_modules/sherpa-onnx-node/sherpa-onnx.js", true},
++		{"root node_modules layout", true, true, "node_modules/sherpa-onnx-node/sherpa-onnx.js", true},
++		{"missing sherpa entry", true, true, "", false},
++		{"missing worker script", true, false, "lib/node_modules/sherpa-onnx-node/sherpa-onnx.js", false},
++		{"missing bun", false, true, "lib/node_modules/sherpa-onnx-node/sherpa-onnx.js", false},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			s := newServer(t, tc.withBun, tc.withWorker, tc.entryRel)
++			avail, ok := s.ttsIdleSherpa()
++			if !ok {
++				t.Fatalf("ttsIdleSherpa() ok = false, want true")
++			}
++			if avail != tc.wantAvail {
++				t.Fatalf("ttsIdleSherpa() available = %v, want %v", avail, tc.wantAvail)
++			}
++		})
++	}
++}
